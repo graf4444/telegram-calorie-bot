@@ -76,7 +76,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-P'; // setup сверяет её с опубликованной
+const VERSION = '28-12-Q'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -135,7 +135,7 @@ const HELP = [
   '/drafts - что ещё не записано',
   '',
   b_('📊 ИТОГИ'),
-  '/today - сегодня по приёмам пищи',
+  '/today - день по приёмам пищи, стрелками - прошлые дни',
   '/week - последние 7 дней',
   '',
   b_('💡 СОВЕТЫ ИИ'),
@@ -202,7 +202,7 @@ function setup() {
     { command: 'recipe', description: '🍽 Рецепт большого блюда' },
     { command: 'edit', description: '🍽 Изменить или удалить запись' },
     { command: 'drafts', description: '🍽 Ещё не записано' },
-    { command: 'today', description: '📊 Сегодня' },
+    { command: 'today', description: '📊 Сегодня и прошлые дни' },
     { command: 'week', description: '📊 Последние 7 дней' },
     { command: 'idea', description: '💡 Что съесть' },
     { command: 'review', description: '💡 Разбор последних дней' },
@@ -447,10 +447,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     }
     return onFood_(chatId, msg, 'Сохрани рецепт: ' + body);
   }
-  if (cmd === 'today') {
-    const any = rows_(book_()).some(function (x) { return x.id && x.date === day_(new Date(), 0); });
-    return say_(chatId, todayText_(), [[{ text: '✏️ Изменить', callback_data: any ? 'e:0' : 'e:1' }]]);
-  }
+  if (cmd === 'today') return showDay_(chatId, day_(new Date(), 0));
   if (cmd === 'edit') return showEdit_(chatId, 0);
   if (cmd === 'drafts') return showDrafts_(chatId);
   if (cmd === 'week') return say_(chatId, weekText_());
@@ -776,7 +773,11 @@ function onButton_(chatId, cb) {
   if (a[0] === 'el') return editMeal_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'rp' && seen_(cb.data + cb.message.message_id, 10)) return; // двойное нажатие
   if (a[0] === 'rp') return repeatDay_(chatId, 1, MEALS[Number(a[1])] || null);
-  if (a[0] === 'e') return showEdit_(chatId, Math.min(60, Math.max(0, Number(a[1]) || 0)), a[2] ? cb.message.message_id : null);
+  if (a[0] === 'day') return showDay_(chatId, a[1], cb.message.message_id);
+  if (a[0] === 'e') { // сколько дней назад или сама дата: она верна и на старом сообщении
+    const ago = /-/.test(a[1]) ? dayNo_(day_(new Date(), 0)) - dayNo_(a[1]) : Number(a[1]) || 0;
+    return showEdit_(chatId, Math.max(0, ago), a[2] ? cb.message.message_id : null);
+  }
   if (/^e[iwtkdn]$/.test(a[0])) return onEditItem_(chatId, a[0].charAt(1), a.slice(1).join(':'), cb.message.message_id);
   if (a[0] === 'h') return showTips_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind'].indexOf(a[1]) >= 0) {
@@ -2785,32 +2786,53 @@ function dayLine_(date) {
   const label = date === day_(new Date(), 0) ? 'За сегодня' : 'За ' + date.split('-').reverse().slice(0, 2).join('.');
   const p = getJson_('PROFILE') || {};
   if (!p.target) return label + ': ' + b_(fmt_(s.kcal) + ' ккал') + ' · ' + bju_(s);
-  return label + ' съедено ' + fmt_(s.kcal) + ' из ' + fmt_(p.target) + ' ккал' + (p.macros ? ', белка ' + s.p + ' из ' + p.macros.p + ' г' : '') + '\n' + leftText_(s, p);
+  return label + ' съедено ' + fmt_(s.kcal) + ' из ' + fmt_(p.target) + ' ккал' + (p.macros ? ', белка ' + s.p + ' из ' + p.macros.p + ' г' : '') + '\n' + leftText_(s, p, date < day_(new Date(), 0));
 }
 
-/** Сколько осталось калорий и белка: это две главные цифры. */
-function leftText_(s, p) {
+/** Сколько осталось калорий и белка: это две главные цифры. past - день прошёл, «осталось» уже не скажешь. */
+function leftText_(s, p, past) {
   const left = p.target - s.kcal;
   const need = p.macros ? p.macros.p - s.p : 0;
   const parts = [];
   if (left > 0) parts.push(b_(fmt_(left) + ' ккал'));
   if (need > 0) parts.push(b_(need + ' г белка'));
   return (left < 0 ? 'Выше ориентира на ' + b_(fmt_(-left) + ' ккал') + (noAdvice_(p) ? '' : ', важнее среднее за неделю') + (parts.length ? '\n' : '') : '') +
-    (parts.length ? 'Осталось: ' + parts.join(' и ') : '') + (p.macros && need <= 0 ? (left === 0 ? '' : '\n') + 'Белок набран 👍' : '');
+    (parts.length ? (past ? 'Меньше ориентира на ' : 'Осталось: ') + parts.join(' и ') : '') + (p.macros && need <= 0 ? (left === 0 ? '' : '\n') + 'Белок набран 👍' : '');
 }
 
-function todayText_() {
+/** День со стрелками. messageId - перелистнуть на месте. */
+function showDay_(chatId, date, messageId) {
   const today = day_(new Date(), 0);
-  const list = rows_(book_()).filter(function (r) { return r.date === today; });
-  if (!list.length) return 'Сегодня записей пока нет.';
+  const all = rows_(book_());
+  const go = function (d, text) { return { text: text || weekday_(d) + ' ' + short_(d), callback_data: 'day:' + d }; };
+  const prev = shiftDate_(date, -1);
+  const next = shiftDate_(date, 1);
+  const nav = [];
+  if (all.some(function (r) { return r.date && r.date < date; })) nav.push(go(prev, '← ' + weekday_(prev) + ' ' + short_(prev)));
+  if (next < today) nav.push(go(next, weekday_(next) + ' ' + short_(next) + ' →'));
+  if (date < today) nav.push(go(today, 'Сегодня →'));
+  const keys = nav.length ? [nav] : [];
+  if (all.some(function (r) { return r.id && r.date === date; })) keys.push([{ text: '✏️ Изменить', callback_data: 'e:' + date }]);
+  else if (date < today) keys.push([{ text: '➕ Добавить на этот день', callback_data: 'ad:' + date }]);
+  const text = dayText_(date);
+  if (!messageId) return say_(chatId, text, keys);
+  return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: text, reply_markup: { inline_keyboard: keys } });
+}
+
+function dayText_(date) {
+  const today = day_(new Date(), 0);
+  const list = rows_(book_()).filter(function (r) { return r.date === date; });
+  const name = weekday_(date) + ' ' + short_(date);
+  const title = b_(date === today ? 'Сегодня, ' + name : date === shiftDate_(today, -1) ? 'Вчера, ' + name : name);
+  if (!list.length) return title + '\n\n' + (date === today ? 'Записей пока нет.' : 'Записей нет.');
   const s = total_(list);
   const p = getJson_('PROFILE') || {};
   const m = p.macros;
   const of = function (name, k) { return name + ' ' + s[k] + (m ? '/' + m[k] : ''); };
-  const lines = [b_('Сегодня, ' + weekday_(today) + ' ' + short_(today)), ''];
+  const lines = [title, ''];
   if (p.target) lines.push(bar_(s.kcal / p.target));
   lines.push(b_(fmt_(s.kcal)) + (p.target ? ' из ' + fmt_(p.target) : '') + ' ккал', [of('Б', 'p'), of('Ж', 'f'), of('У', 'c')].join(' · '));
-  if (p.target) lines.push(leftText_(s, p));
+  if (p.target) lines.push(leftText_(s, p, date < today));
   MEALS.forEach(function (type) {
     const part = list.filter(function (r) { return r.type === type; }).sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
     if (!part.length) return;
