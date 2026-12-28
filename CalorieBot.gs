@@ -76,7 +76,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-K'; // setup сверяет её с опубликованной
+const VERSION = '28-12-N'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -147,7 +147,7 @@ const HELP = [
   '/norm - норма, цель, сверка с весом, анкета',
   '',
   b_('⚙️ НАСТРОЙКИ'),
-  '/remind 21 - вечером напомнить, в воскресенье прислать итоги (/remind off - выключить)',
+  '/remind - итоги дня и недели: включить, выбрать время, выключить',
   '',
   b_('РЕДКИЕ КОМАНДЫ'),
   '/undo - удалить последнюю запись',
@@ -208,7 +208,7 @@ function setup() {
     { command: 'review', description: '💡 Разбор последних дней' },
     { command: 'weight', description: '⚖️ Вес и талия' },
     { command: 'norm', description: '⚖️ Норма и цель' },
-    { command: 'remind', description: '⚙️ Напоминания' },
+    { command: 'remind', description: '⚙️ Итоги дня: время' },
     { command: 'help', description: '⚙️ Помощь и настройки' },
   ] });
   console.log('Готово! Откройте эту ссылку и нажмите «Старт»:\nhttps://t.me/' + me.username + '?start=' + prop_('START_CODE'));
@@ -490,7 +490,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     finishProfile_(chatId, p, true);
     return say_(chatId, weightText_());
   }
-  say_(chatId, HELP, [[open_('Как пользоваться', 'tips')], [open_('Лимиты ИИ', 'limits'), open_('О боте', 'about')]]);
+  say_(chatId, HELP.replace('Версия ', 'Итоги дня: ' + remindShort_() + '\nВерсия '), [[open_('Как пользоваться', 'tips')], [open_('🔔 Итоги дня', 'remind')], [open_('Лимиты ИИ', 'limits'), open_('О боте', 'about')]]);
 }
 
 function normSource_(p) {
@@ -773,9 +773,10 @@ function onButton_(chatId, cb) {
   if (a[0] === 'e') return showEdit_(chatId, Math.min(60, Math.max(0, Number(a[1]) || 0)), a[2] ? cb.message.message_id : null);
   if (/^e[iwtkdn]$/.test(a[0])) return onEditItem_(chatId, a[0].charAt(1), a.slice(1).join(':'), cb.message.message_id);
   if (a[0] === 'h') return showTips_(chatId, a[1], cb.message.message_id);
-  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist'].indexOf(a[1]) >= 0) {
+  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind'].indexOf(a[1]) >= 0) {
     return onCommand_(chatId, a[1], '', cb.message, '/' + a[1]);
   }
+  if (a[0] === 'rm') return onRemind_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'g') return setGoal_(chatId, a[1]);
   if (a[0] === 'n') return applyCheck_(chatId);
   if (a[0] === 'f') {
@@ -924,9 +925,11 @@ function showDrafts_(chatId) {
   if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.');
   const top = list.slice(0, 30);
   say_(chatId, b_('Ещё не записано: ' + list.length) + (list.length > top.length ? '\nПоказываю последние ' + top.length + '.' : '') +
-    '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.', top.map(function (d) {
-    return [{ text: draftTime_(d) + ' · ' + cut_(names_(d), 28) + ' · ' + fmt_(total_(d.items).kcal) + ' ккал', callback_data: 'do:' + d.id }];
-  }));
+    '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.', top.map(draftKey_));
+}
+
+function draftKey_(d) {
+  return [{ text: draftTime_(d) + ' · ' + cut_(names_(d), 28) + ' · ' + fmt_(total_(d.items).kcal) + ' ккал', callback_data: 'do:' + d.id }];
 }
 
 /** День, выбранный кнопкой «Добавить на этот день». Действует на одно следующее сообщение. */
@@ -1095,45 +1098,147 @@ function changeText_(title, v, unit) {
     (diff > 0 ? '+' : diff < 0 ? '-' : '') + show(Math.abs(diff)) + '.';
 }
 
-function onRemind_(chatId, arg) {
-  if (/^(off|выкл)/i.test(arg || '')) {
+function onRemind_(chatId, arg, messageId) {
+  const off = /^(off|выкл)/i.test(arg || '');
+  const h = Math.floor(num_(arg));
+  if (off) {
     delProp_('REMIND');
-    return say_(chatId, 'Напоминания выключены.');
+  } else if (arg) {
+    if (!(h >= 0 && h <= 23)) return say_(chatId, 'Напишите час от 0 до 23, например: /remind 21. Выключить: /remind off');
+    if (!prop_('REMIND')) { // только что включили: за вчера уже не пишем
+      const due = remindDay_(h);
+      if (due && due < day_(new Date(), 0)) setJson_('REMIND_DONE', { day: due, step: 3 });
+    }
+    setProp_('REMIND', String(h));
   }
-  const h = num_(arg);
-  if (!(h >= 0 && h <= 23)) return say_(chatId, 'Напишите час от 0 до 23, например: /remind 21. Выключить: /remind off');
-  setProp_('REMIND', String(Math.floor(h)));
-  say_(chatId, 'Буду писать после ' + Math.floor(h) + ':00, только если за день нет записей, а по воскресеньям пришлю итоги недели и разбор от ИИ.');
+  const cur = prop_('REMIND');
+  const lines = [b_('Итоги дня: ' + remindShort_())];
+  if (cur) lines.push('Каждый день: калории, БЖУ и что осталось незаписанным', 'По воскресеньям: ещё итоги недели и разбор от ИИ', 'Следующие: ' + remindNext_(Number(cur)));
+  lines.push('', cur ? 'Другой час: напишите, например, /remind 19' : 'Выберите время или напишите, например, /remind 19');
+  const keys = [['20', '21', '22', '23'].map(function (x) { return { text: x + ':00' + (x === cur ? ' ✓' : ''), callback_data: 'rm:' + x }; })];
+  if (cur) keys.push([{ text: 'Выключить', callback_data: 'rm:off' }]);
+  if (!messageId) return say_(chatId, lines.join('\n'), keys);
+  return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: lines.join('\n'), reply_markup: { inline_keyboard: keys } });
+}
+
+function remindShort_() {
+  const h = prop_('REMIND');
+  return h ? 'после ' + h + ':00' : 'выключены';
+}
+
+function remindNext_(h) {
+  const due = remindDay_(h);
+  if (due && !remindDone_(due)) return 'в течение часа';
+  const later = h > Number(Utilities.formatDate(new Date(), TIME_ZONE, 'HH'));
+  return (later ? 'сегодня' : 'завтра') + ' между ' + h + ':00 и ' + (h + 1) % 24 + ':00';
+}
+
+/** За какой день пора прислать итоги. Пусто - ещё рано. */
+function remindDay_(h) {
+  const now = new Date();
+  const hour = Number(Utilities.formatDate(now, TIME_ZONE, 'HH'));
+  if (h < 4) return hour >= h && hour < h + 3 ? day_(now, -1) : ''; // ночью подводим итоги вчерашнего дня
+  if (hour >= h) return day_(now, 0);
+  return hour === 0 ? day_(now, -1) : ''; // вечером не вышло: последняя попытка сразу после полуночи
+}
+
+function remindDone_(day) {
+  const d = getJson_('REMIND_DONE') || {};
+  return d.day > day || (d.day === day && d.step >= 3);
 }
 
 /** Запускается по расписанию каждый час, его создаёт setup. */
 function hourly() {
   RUN = newRun_();
-  remind_();
+  try {
+    remind_();
+  } catch (err) {
+    logErr_(err); // через час попробуем ещё раз
+  }
   if (prop_('OWNER') && prop_('VIEW_DAY') !== day_(new Date(), 0)) RUN.dirty = true; // новый день: обновить «Обзор»
   finish_();
 }
 
+/** Каждый шаг отмечается только после отправки: если что-то сломалось, следующий запуск продолжит с него. */
 function remind_() {
   const owner = prop_('OWNER');
   const hour = prop_('REMIND');
-  const now = new Date();
-  if (!owner || !hour || Number(Utilities.formatDate(now, TIME_ZONE, 'HH')) !== Number(hour)) return;
-  const today = day_(now, 0);
-  if (seen_('r' + today)) return;
-  if (!rows_(book_()).some(function (r) { return r.date === today; })) {
-    say_(owner, 'Сегодня записей нет. Можно одной фразой: «на обед лагман, вечером чай с самсой».');
+  if (!owner || !hour) return;
+  const day = remindDay_(Number(hour));
+  if (!day || remindDone_(day)) return;
+  if (seen_('remind' + day, 1200)) return; // два запуска сразу
+  const was = getJson_('REMIND_DONE') || {};
+  let step = was.day === day ? was.step : 0;
+  const done = function (n) { step = n; setJson_('REMIND_DONE', { day: day, step: n }); };
+  if (step < 1) {
+    const waiting = drafts_().filter(function (d) { return !d.faved && d.source !== 'избранное' && day_(new Date(d.at), 0) === day; }).slice(-10);
+    const low = lowText_(day);
+    const text = dayReport_(day) + (low ? '\n\n' + low : '') + (waiting.length ? '\n\nЕщё не записано. Если съели, нажмите и выберите время:' : '');
+    if (!say_(owner, text, waiting.length ? waiting.map(draftKey_) : null)) return;
+    if (low) setProp_('LOW_DAY', day);
+    done(1);
   }
-  const waiting = drafts_().filter(function (d) { return !d.faved && d.source !== 'избранное' && day_(new Date(d.at), 0) === today; });
-  if (waiting.length) {
-    say_(owner, 'Осталось незаписанным. Если съели, нажмите и выберите время:', waiting.slice(-10).map(function (d) {
-      return [{ text: names_(d).slice(0, 45), callback_data: 'dv:' + d.id }];
-    }));
+  if (new Date(day + 'T00:00:00Z').getUTCDay() !== 0) return done(3);
+  if (step < 2) {
+    if (!say_(owner, weekText_() + (checkNorm_().keep ? '\n\nДанных хватает, чтобы уточнить норму: /check' : ''))) return;
+    done(2);
   }
-  if (new Date(today + 'T00:00:00Z').getUTCDay() === 0) {
-    say_(owner, weekText_() + (checkNorm_().keep ? '\n\nДанных хватает, чтобы уточнить норму: /check' : ''));
-    onReview_(owner, true);
+  done(3); // до разбора: ИИ ненадёжен, а повторять его каждый час не нужно
+  onReview_(owner, true);
+}
+
+/** Три дня подряд меньше 70% нормы. Пишем не чаще раза в неделю, без оценок: возможно, еду просто не записали. */
+function lowText_(day) {
+  const p = getJson_('PROFILE') || {};
+  const last = prop_('LOW_DAY');
+  if (!p.target || (last && dayNo_(day) - dayNo_(last) < 7)) return '';
+  const all = rows_(book_());
+  const days = [0, 1, 2].map(function (n) {
+    const d = shiftDate_(day, -n);
+    return all.filter(function (r) { return r.date === d; });
+  });
+  const types = function (list) { return MEALS.filter(function (t) { return list.some(function (r) { return r.type === t; }); }); };
+  // Один приём пищи за день - скорее всего, день не дописан.
+  if (!days.every(function (list) { return types(list).length >= 2 && total_(list).kcal < p.target * 0.7; })) return '';
+  const dinner = days.map(function (list) { return types(list).indexOf('Ужин') >= 0; });
+  if (day === day_(new Date(), 0) && !dinner[0] && (dinner[1] || dinner[2])) return ''; // сегодня ещё не ужинали
+  return 'Третий день подряд в записях заметно меньше нормы. Если что-то не записали, всё в порядке, можно дописать.\n' +
+    'Если правда едите мало, завтра постарайтесь поесть как обычно, навёрстывать не нужно.';
+}
+
+function dayReport_(day) {
+  const past = day < day_(new Date(), 0);
+  const all = rows_(book_());
+  const list = all.filter(function (r) { return r.date === day; });
+  const title = b_('Итоги дня, ' + weekday_(day) + ' ' + short_(day));
+  const word = past ? 'вчера ' : '';
+  if (!list.length) return title + '\nЗаписей нет. Можно одной фразой: «' + word + 'на обед лагман, вечером чай с самсой».';
+  const s = total_(list);
+  const p = getJson_('PROFILE') || {};
+  const m = p.macros;
+  const of = function (name, k) { return name + ' ' + s[k] + (m ? '/' + m[k] : ''); };
+  const has = function (rows, type) { return rows.some(function (r) { return r.type === type; }); };
+  const lines = [title, b_(fmt_(s.kcal)) + (p.target ? ' из ' + fmt_(p.target) : '') + ' ккал', [of('Б', 'p'), of('Ж', 'f'), of('У', 'c')].join(' · '),
+    'Записаны: ' + MEALS.filter(function (t) { return has(list, t); }).join(', ').toLowerCase()];
+  // Спрашиваем только о приёмах пищи, которые человек обычно записывает: кто не завтракает, того не дёргаем.
+  const before = {};
+  all.forEach(function (r) { if (r.date < day && r.date >= shiftDate_(day, -14)) (before[r.date] = before[r.date] || []).push(r); });
+  const days = Object.keys(before);
+  const now = Utilities.formatDate(new Date(), TIME_ZONE, 'HH:mm');
+  const missed = ['Завтрак', 'Обед', 'Ужин'].filter(function (t) {
+    if (has(list, t) || (!past && MEAL_TIMES[t] > now)) return false;
+    return days.length < 3 ? t !== 'Завтрак' : days.filter(function (d) { return has(before[d], t); }).length * 2 >= days.length;
+  });
+  // Только при заметном превышении: каждый день фразу перестали бы замечать, а недоедание поощрять нельзя.
+  if (p.target && s.kcal >= p.target * 1.1 && !noAdvice_(p)) {
+    const week = days.filter(function (d) { return d >= shiftDate_(day, -7); });
+    const avg = week.reduce(function (n, d) { return n + total_(before[d]).kcal; }, 0) / week.length;
+    lines.splice(3, 0, 'Один день мало что меняет, важнее среднее за неделю' + (week.length < 3 ? '.' : ': сейчас ' + fmt_(avg) + ' ккал.'));
   }
+  if (missed.length) {
+    lines.push('Нет в записях: ' + missed.join(', ').toLowerCase() + '. Если забыли, напишите, например: «' + word + 'на ' + missed[missed.length - 1].toLowerCase() + ' плов 300 г»');
+  }
+  return lines.join('\n');
 }
 
 /** col: 2 - вес, 3 - талия. Пустые ячейки пропускаются. */
@@ -1824,7 +1929,7 @@ function applyCheck_(chatId) {
 
 /* ===== Разбор от ИИ ===== */
 
-/** auto - воскресный разбор: если данных мало или ИИ недоступен, молчим. */
+/** auto - воскресный разбор: если данных мало, молчим. */
 function onReview_(chatId, auto) {
   const p = getJson_('PROFILE') || {};
   if (noAdvice_(p)) return auto ? null : say_(chatId, 'С вашими ответами в анкете питание лучше разбирать с врачом. Цифры есть в /week.');
@@ -1833,7 +1938,7 @@ function onReview_(chatId, auto) {
   data.body = { weight_kg: trend_(dayValues_(WEIGHT_SHEET)), waist_cm: trend_(dayValues_(WEIGHT_SHEET, 3)) };
   if (!auto) status_(chatId, 'ИИ смотрит ваш дневник...');
   const r = callGemini_(REVIEW_PROMPT, [{ text: JSON.stringify(data) }], IDEA_SCHEMA);
-  if (!r || !r.text) return auto ? null : say_(chatId, failText_());
+  if (!r || !r.text) return say_(chatId, auto ? 'Разбор недели от ИИ сейчас не получился. Попробуйте позже: /review' : failText_());
   const text = String(r.text).slice(0, 2500);
   remember_('Сделай разбор моего питания', text);
   say_(chatId, 'Разбор за ' + data.days_logged + ' дн.\n\n' + text + '\n\nМожно обсудить: просто задайте вопрос.');
