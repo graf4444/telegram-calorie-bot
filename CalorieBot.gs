@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-U'; // setup сверяет её с опубликованной
+const VERSION = '28-12-V'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -1481,7 +1481,8 @@ function onFood_(chatId, msg, text, album) {
   const pickedDay = edit ? '' : takeDay_();
   const newDate = moveDate_(r.move_date) || (!edit && !daysAgo ? pickedDay : '');
   const entry = {
-    id: edit ? meal.id : album && msg.media_group_id ? 'a' + msg.media_group_id : 'm' + msg.message_id,
+    // Время в ID нужно на случай смены бота: у нового номера сообщений начинаются заново.
+    id: edit ? meal.id : album && msg.media_group_id ? 'a' + msg.media_group_id : 'm' + msg.message_id + 't' + msg.date.toString(36),
     date: newDate || (edit ? meal.date : day_(when, -daysAgo)),
     time: said || (edit ? meal.time : Utilities.formatDate(when, TIME_ZONE, 'HH:mm')),
     source: edit ? meal.source : source,
