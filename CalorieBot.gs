@@ -76,7 +76,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-J'; // setup сверяет её с опубликованной
+const VERSION = '28-12-K'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -132,6 +132,7 @@ const HELP = [
   '/repeat - повторить вчерашнее',
   '/recipe - рецепт: калории большого блюда',
   '/edit - изменить или удалить запись за любой день',
+  '/drafts - что ещё не записано',
   '',
   b_('📊 ИТОГИ'),
   '/today - сегодня по приёмам пищи',
@@ -200,6 +201,7 @@ function setup() {
     { command: 'repeat', description: '🍽 Повторить вчерашнее' },
     { command: 'recipe', description: '🍽 Рецепт большого блюда' },
     { command: 'edit', description: '🍽 Изменить или удалить запись' },
+    { command: 'drafts', description: '🍽 Ещё не записано' },
     { command: 'today', description: '📊 Сегодня' },
     { command: 'week', description: '📊 Последние 7 дней' },
     { command: 'idea', description: '💡 Что съесть' },
@@ -450,6 +452,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     return say_(chatId, todayText_(), [[{ text: '✏️ Изменить', callback_data: any ? 'e:0' : 'e:1' }]]);
   }
   if (cmd === 'edit') return showEdit_(chatId, 0);
+  if (cmd === 'drafts') return showDrafts_(chatId);
   if (cmd === 'week') return say_(chatId, weekText_());
   if (cmd === 'undo') {
     const d = drafts_().filter(function (x) { return !x.faved && Date.now() - x.at < 3600000; }).pop();
@@ -751,6 +754,12 @@ function onButton_(chatId, cb) {
     const m = draft_(a[1]);
     return m ? draftCard_(chatId, m, '', '', null, cb.message.message_id) : say_(chatId, 'Этого черновика уже нет.');
   }
+  if (a[0] === 'do') { // из /drafts: карточка новым сообщением, чтобы список остался
+    const d = draft_(a[1]);
+    if (!d) return say_(chatId, 'Этого черновика уже нет: записан или удалён. Обновить список: /drafts');
+    const old = !d.day && day_(new Date(d.at), 0) !== day_(new Date(), 0);
+    return draftCard_(chatId, d, '', old ? 'Черновик от ' + draftTime_(d) + '. Если ели не сегодня, нажмите «Другой день».' : '');
+  }
   if (a[0] === 'df') { // правим само избранное, а начатую запись убираем
     const d = draft_(a[1]);
     const fav = d && getMeal_('F' + d.favId);
@@ -901,6 +910,23 @@ function drafts_() {
 function saveDraft_(d) {
   drafts_().forEach(function (x) { if (Date.now() - x.at > 2 * 86400000) delProp_('D_' + x.id); });
   setJson_('D_' + d.id, d);
+}
+
+/** Когда создан черновик: «14:05» или «вс 27.12 14:05». */
+function draftTime_(d) {
+  const at = new Date(d.at);
+  const date = day_(at, 0);
+  return (date === day_(new Date(), 0) ? '' : weekday_(date) + ' ' + short_(date) + ' ') + Utilities.formatDate(at, TIME_ZONE, 'HH:mm');
+}
+
+function showDrafts_(chatId) {
+  const list = drafts_().reverse();
+  if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.');
+  const top = list.slice(0, 30);
+  say_(chatId, b_('Ещё не записано: ' + list.length) + (list.length > top.length ? '\nПоказываю последние ' + top.length + '.' : '') +
+    '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.', top.map(function (d) {
+    return [{ text: draftTime_(d) + ' · ' + cut_(names_(d), 28) + ' · ' + fmt_(total_(d.items).kcal) + ' ккал', callback_data: 'do:' + d.id }];
+  }));
 }
 
 /** День, выбранный кнопкой «Добавить на этот день». Действует на одно следующее сообщение. */
