@@ -76,10 +76,17 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-I'; // setup сверяет её с опубликованной
+const VERSION = '28-12-J'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+
+// Google обрывает скрипт через 6 минут, и сам запрос по умолчанию ждёт столько же.
+// Поэтому ждём меньше: иначе бот не успеет спросить запасную модель и сообщить о сбое.
+const AI_WAIT = 40; // секунд на один запрос к ИИ
+const AI_WAIT_FILE = 90; // то же, если есть фото, голос или видео
+const RUN_LIMIT = 270; // после стольких секунд работы новых запросов к ИИ не ждём
+const TG_WAIT = 30; // секунд на запрос к Telegram
 
 const MAX_FILE_BYTES = 13 * 1024 * 1024; // запрос к Gemini с файлом ограничен 20 МБ
 const LOG_SHEET = 'Дневник';
@@ -2103,6 +2110,7 @@ function callGemini_(system, parts, schema, before) {
     { responseFormat: { text: { mimeType: 'application/json', schema: schema } } },
     { responseMimeType: 'application/json' },
   ];
+  const wait = parts.some(function (x) { return x.inlineData; }) ? AI_WAIT_FILE : AI_WAIT;
   for (let m = 0; m < MODELS.length; m++) {
     if (usage_().out[MODELS[m]]) continue; // на сегодня уже кончилась
     if (m && RUN.status) status_(RUN.chat, 'Основная модель недоступна, спрашиваю запасную...');
@@ -2114,6 +2122,8 @@ function callGemini_(system, parts, schema, before) {
     for (let f = first; f < formats.length; f++) {
       let code = 0;
       const began = Date.now();
+      const left = Math.floor(RUN_LIMIT - (began - RUN.start) / 1000);
+      if (left < 10) return null; // осталось время только на то, чтобы сообщить о сбое
       try {
         const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + MODELS[m] + ':generateContent', {
           method: 'post',
@@ -2125,6 +2135,7 @@ function callGemini_(system, parts, schema, before) {
             generationConfig: formats[f],
           }),
           muteHttpExceptions: true,
+          timeoutSeconds: Math.min(wait, left),
         });
         code = res.getResponseCode();
         RUN.ai += Date.now() - began;
@@ -2140,6 +2151,8 @@ function callGemini_(system, parts, schema, before) {
         if (code === 429) noteLimit_(MODELS[m], res.getContentText());
         console.warn(MODELS[m] + ': ' + code + ' ' + res.getContentText().slice(0, 300));
       } catch (err) {
+        if (!code) RUN.ai += Date.now() - began;
+        console.warn(MODELS[m] + ': сбой через ' + sec_(Date.now() - began) + ' с');
         logErr_(err);
       }
       if (code >= 500 && again) {
@@ -2669,7 +2682,7 @@ function tg_(method, body) {
   }
   try {
     const res = UrlFetchApp.fetch('https://api.telegram.org/bot' + need_('BOT_TOKEN') + '/' + method, {
-      method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true,
+      method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true, timeoutSeconds: TG_WAIT,
     });
     const r = JSON.parse(res.getContentText());
     if (r.ok) return r.result;
@@ -2716,11 +2729,11 @@ function download_(ids) {
   const api = 'https://api.telegram.org/';
   const bot = 'bot' + need_('BOT_TOKEN') + '/';
   const info = UrlFetchApp.fetchAll(ids.map(function (id) {
-    return { url: api + bot + 'getFile?file_id=' + encodeURIComponent(id), muteHttpExceptions: true };
+    return { url: api + bot + 'getFile?file_id=' + encodeURIComponent(id), muteHttpExceptions: true, timeoutSeconds: TG_WAIT };
   })).map(function (res) { return JSON.parse(res.getContentText()); });
   if (!info.every(function (x) { return x.ok && x.result.file_path; })) return null;
   const files = UrlFetchApp.fetchAll(info.map(function (x) {
-    return { url: api + 'file/' + bot + x.result.file_path, muteHttpExceptions: true };
+    return { url: api + 'file/' + bot + x.result.file_path, muteHttpExceptions: true, timeoutSeconds: TG_WAIT * 2 };
   }));
   if (!files.every(function (x) { return x.getResponseCode() === 200; })) return null;
   return files.map(function (x) { return x.getContent(); });
