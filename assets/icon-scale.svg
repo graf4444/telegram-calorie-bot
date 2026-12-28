@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fa883"/><stop offset="1" stop-color="#1f7560"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- яблоко на весах -->
+  <path d="M512 236C474 202 372 204 372 312C372 384 420 440 464 440C486 440 494 430 512 430C530 430 538 440 560 440C604 440 652 384 652 312C652 204 550 202 512 236Z" fill="#f2604a"/>
+  <path d="M512 232C510 200 518 178 534 158" fill="none" stroke="#5b3b28" stroke-width="20" stroke-linecap="round"/>
+  <path d="M540 200C552 154 598 138 644 146C638 192 596 216 540 200Z" fill="#b6e07a"/>
+  <!-- весы -->
+  <rect x="262" y="432" width="500" height="52" rx="26" fill="#ffffff"/>
+  <rect x="462" y="476" width="100" height="50" fill="#d9e6df"/>
+  <path d="M356 516H668Q704 516 712 552L752 780Q760 832 708 832H316Q264 832 272 780L312 552Q320 516 356 516Z" fill="#fff8ea"/>
+  <!-- циферблат -->
+  <path d="M392 744A120 120 0 0 1 632 744" fill="none" stroke="#e3dccb" stroke-width="40" stroke-linecap="round"/>
+  <path d="M392 744A120 120 0 0 1 572 640" fill="none" stroke="#ffb02e" stroke-width="40" stroke-linecap="round"/>
+  <path d="M512 748L556 672" stroke="#2b3d38" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="512" cy="748" r="26" fill="#2b3d38"/>
+</svg>

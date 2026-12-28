@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c3350"/><stop offset="1" stop-color="#191d31"/></linearGradient>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5b3d"/><stop offset="1" stop-color="#ff9d3c"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- пламя: калории -->
+  <path d="M540 170C560 300 748 390 748 598C748 744 642 846 512 846C382 846 276 744 276 598C276 500 326 436 376 384C384 440 406 470 440 482C424 360 456 244 540 170Z" fill="url(#f)"/>
+  <path d="M520 500C532 574 622 612 622 706C622 776 572 822 512 822C452 822 402 776 402 706C402 622 484 590 520 500Z" fill="#ffd978"/>
+</svg>

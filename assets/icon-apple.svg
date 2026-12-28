@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6e3"/><stop offset="1" stop-color="#ffe3b3"/></linearGradient></defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- яблоко -->
+  <path d="M512 372C452 318 262 312 246 512C234 672 340 826 432 826C468 826 484 808 512 808C540 808 556 826 592 826C684 826 790 672 778 512C762 312 572 318 512 372Z" fill="#ee5a45"/>
+  <path d="M512 366C506 306 516 258 548 214" fill="none" stroke="#6b4630" stroke-width="30" stroke-linecap="round"/>
+  <path d="M556 300C574 214 652 184 730 196C722 274 650 324 556 300Z" fill="#4c9f63"/>
+  <!-- галочка: записано -->
+  <path d="M396 580L482 664L640 490" fill="none" stroke="#ffffff" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

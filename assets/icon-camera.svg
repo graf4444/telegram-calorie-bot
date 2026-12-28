@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a6ff0"/><stop offset="1" stop-color="#3a45b8"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- рамка камеры -->
+  <g fill="none" stroke="#ffffff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M232 372V292Q232 232 292 232H372M652 232H732Q792 232 792 292V372M792 652V732Q792 792 732 792H652M372 792H292Q232 792 232 732V652"/>
+  </g>
+  <!-- авокадо -->
+  <g transform="rotate(28 512 512)">
+    <path d="M512 262C584 262 604 350 628 434C652 500 682 540 682 600C682 696 606 764 512 764C418 764 342 696 342 600C342 540 372 500 396 434C420 350 440 262 512 262Z" fill="#3c8c4d"/>
+    <path d="M512 302C560 302 570 372 594 450C614 512 644 548 644 600C644 676 584 726 512 726C440 726 380 676 380 600C380 548 410 512 430 450C454 372 464 302 512 302Z" fill="#e6f29a"/>
+    <circle cx="512" cy="600" r="78" fill="#9a5b34"/>
+    <circle cx="488" cy="574" r="20" fill="#c08457"/>
+  </g>
+</svg>

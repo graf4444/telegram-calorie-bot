@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b8562"/><stop offset="1" stop-color="#235440"/></linearGradient>
+    <clipPath id="above"><rect x="0" y="0" width="1024" height="546"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- кольцо прогресса: норма дня -->
+  <circle cx="512" cy="512" r="376" fill="none" stroke="#ffffff" stroke-opacity=".17" stroke-width="58"/>
+  <circle cx="512" cy="512" r="376" fill="none" stroke="#ffb547" stroke-width="58" stroke-linecap="round" pathLength="100" stroke-dasharray="72 100" transform="rotate(-90 512 512)"/>
+  <!-- белки, жиры, углеводы -->
+  <g clip-path="url(#above)">
+    <circle cx="512" cy="446" r="122" fill="#ffd66b"/>
+    <circle cx="388" cy="496" r="100" fill="#f26b4f"/>
+    <circle cx="636" cy="496" r="100" fill="#9bd46a"/>
+  </g>
+  <!-- миска -->
+  <path d="M286 546H738C738 662 668 742 588 758V772Q588 786 574 786H450Q436 786 436 772V758C356 742 286 662 286 546Z" fill="#fff8ea"/>
+  <rect x="262" y="522" width="500" height="54" rx="27" fill="#ffffff"/>
+</svg>
