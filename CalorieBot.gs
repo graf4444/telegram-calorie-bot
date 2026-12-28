@@ -41,6 +41,7 @@
  * Дневник   - вся еда. Можно править руками, но не сортируйте строки.
  * Итоги     - по дням. Недели - средние по неделям. Считаются сами.
  * Избранное - ваши продукты. Дописывайте руками.
+ * Рецепты   - состав блюд из /recipe. Тоже можно править руками.
  * Вес       - вес и талия. Тоже можно править руками.
  * Листы не переименовывайте: бот ищет их по названию.
  *
@@ -76,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-S'; // setup сверяет её с опубликованной
+const VERSION = '28-12-T'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -95,6 +96,7 @@ const LOG_HEAD = ['Дата', 'Время', 'Блюдо', 'Вес, г', 'Кка�
 const DAYS_HEAD = ['Дата', 'Ккал', 'Норма', 'Остаток', 'Белки, г', 'Жиры, г', 'Углеводы, г', 'Норма белка, г', 'День'];
 
 const FAV_SHEET = 'Избранное';
+const RECIPE_SHEET = 'Рецепты';
 const WEIGHT_SHEET = 'Вес';
 const CHART_SHEET = 'Графики'; // скрытый: данные для графиков на «Обзоре»
 const VIEW_SHEET = 'Обзор';
@@ -104,6 +106,7 @@ const CHART_DAYS = 30;
 const MEALS = ['Завтрак', 'Обед', 'Ужин', 'Перекус'];
 const ICONS = { 'Завтрак': '🌅', 'Обед': '☀️', 'Ужин': '🌙', 'Перекус': '🍎' };
 const HEADS = {
+  'Рецепты': ['Рецепт', 'Продукт', 'Вес, г', 'Ккал', 'Белки, г', 'Жиры, г', 'Углеводы, г', 'Вес готового, г', 'ID'],
   'Избранное': ['Название', 'Порция, г', 'Ккал', 'Белки, г', 'Жиры, г', 'Углеводы, г', 'ID (не трогать)'],
   'Вес': ['Дата', 'Вес, кг', 'Талия, см'],
   'Недели': ['Неделя', 'Дней с записями', 'Ккал в среднем', 'Норма', 'Белки, г', 'Норма белка, г', 'Вес, кг', 'Изменение веса, кг', 'Талия, см'],
@@ -130,7 +133,7 @@ const HELP = [
   b_('🍽 ЕДА'),
   '/fav - избранное и частое',
   '/repeat - повторить вчерашнее',
-  '/recipe - рецепт: калории большого блюда',
+  '/recipe - рецепты: сохранить, посмотреть состав, изменить',
   '/edit - изменить или удалить запись за любой день',
   '/drafts - что ещё не записано',
   '',
@@ -199,7 +202,7 @@ function setup() {
   tg_('setMyCommands', { commands: [
     { command: 'fav', description: '🍽 Избранное и частое' },
     { command: 'repeat', description: '🍽 Повторить вчерашнее' },
-    { command: 'recipe', description: '🍽 Рецепт большого блюда' },
+    { command: 'recipe', description: '🍽 Рецепты: состав и правка' },
     { command: 'edit', description: '🍽 Изменить или удалить запись' },
     { command: 'drafts', description: '🍽 Ещё не записано' },
     { command: 'today', description: '📊 Сегодня и прошлые дни' },
@@ -253,7 +256,7 @@ function checkBot() {
 let RUN = newRun_();
 
 function newRun_() {
-  return { start: Date.now(), ai: 0, book: null, props: null, rows: null, favs: null, dirty: false, used: [], model: '', chat: null, status: null };
+  return { start: Date.now(), ai: 0, book: null, props: null, rows: null, favs: null, recipes: null, dirty: false, used: [], model: '', chat: null, status: null };
 }
 
 /** Всё, что не нужно для ответа, делается уже после него. */
@@ -445,9 +448,11 @@ function onCommand_(chatId, cmd, arg, msg, text) {
   if (cmd === 'recipe') {
     const body = text.replace(/^\S+\s*/, '');
     if (!body) {
-      return say_(chatId, 'Напишите продукты и вес готового блюда, например:\n' +
+      const list = favs_().filter(function (x) { return recipe_(x.id); }).slice(0, 40);
+      return say_(chatId, (list.length ? b_('Ваши рецепты') + '\nНажмите, чтобы посмотреть или изменить состав.\n\n' : '') +
+        'Новый рецепт: напишите продукты и вес готового блюда, например:\n' +
         '/recipe плов: рис 1 кг, говядина 800 г, морковь 1 кг, лук 300 г, масло 200 мл, готового вышло 3,5 кг\n\n' +
-        'Можно и голосом: «сохрани рецепт...».');
+        'Можно и голосом: «сохрани рецепт...».', list.map(function (x) { return [{ text: '📖 ' + cut_(x.name, 40), callback_data: 'rv:' + x.id }]; }));
     }
     return onFood_(chatId, msg, 'Сохрани рецепт: ' + body);
   }
@@ -700,7 +705,7 @@ function onButton_(chatId, cb) {
   const a = String(cb.data || '').split(':');
   // Ответ на эти кнопки встаёт на место сообщения с кнопкой: say_ сам поправит его.
   if (['g', 'n', 'del', 'fa', 'fo', 'fx', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
-    /^c:(goal|check|waist|fav)$/.test(cb.data)) RUN.status = cb.message.message_id;
+    /^c:(goal|check|waist|fav|recipe)$/.test(cb.data)) RUN.status = cb.message.message_id;
   if (['s', 'q', 'dv', 'mv'].indexOf(a[0]) >= 0) pinDay_(a[1], cardDay_(cb));
   if (a[0] === 'p') {
     const state = getJson_('STATE');
@@ -805,6 +810,7 @@ function onButton_(chatId, cb) {
     delProp_('D_' + a[1]);
     return itemCard_(chatId, fav, 0, '', cb.message.message_id);
   }
+  if (/^r[vlacg]$/.test(a[0])) return onRecipe_(chatId, a[0].charAt(1), a[1], a[2], cb.message.message_id);
   if (a[0] === 'el') return editMeal_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'rp' && seen_(cb.data + cb.message.message_id, 10)) return; // двойное нажатие
   if (a[0] === 'rp') return repeatDay_(chatId, 1, MEALS[Number(a[1])] || null);
@@ -815,7 +821,7 @@ function onButton_(chatId, cb) {
   }
   if (/^e[iwtkdn]$/.test(a[0])) return onEditItem_(chatId, a[0].charAt(1), a.slice(1).join(':'), cb.message.message_id);
   if (a[0] === 'h') return showTips_(chatId, a[1], cb.message.message_id);
-  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind', 'fav'].indexOf(a[1]) >= 0) {
+  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind', 'fav', 'recipe'].indexOf(a[1]) >= 0) {
     return onCommand_(chatId, a[1], '', cb.message, '/' + a[1]);
   }
   if (a[0] === 'rm') return onRemind_(chatId, a[1], cb.message.message_id);
@@ -876,7 +882,16 @@ function readFavs_() {
 
 function saveFav_(x) {
   const name = cleanName_(x.name) || 'Блюдо';
-  const same = favs_().filter(function (v) { return favKey_(v.name) === favKey_(name); })[0];
+  const find = function (n) { return favs_().filter(function (v) { return favKey_(v.name) === favKey_(n); })[0]; };
+  const same = find(name);
+  // Рецепт обычной записью не затираем: то же блюдо уже есть, а похожее сохраняем рядом.
+  if (same && !x.recipe && recipe_(same.id)) {
+    const per = function (v) { return v.grams ? v.kcal / v.grams : 0; };
+    if (Math.abs(per(x) - per(same)) <= per(same) * 0.05) return same.name;
+    let n = 2;
+    while (find(name + ' (' + n + ')')) n++;
+    return saveFav_(Object.assign({}, x, { name: name + ' (' + n + ')' }));
+  }
   const sh = sheet_(FAV_SHEET);
   const row = same ? same.row : sh.getLastRow() + 1;
   if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
@@ -1073,6 +1088,7 @@ function getMeal_(id) {
     const x = favs_().filter(function (v) { return 'F' + v.id === id; })[0];
     return x ? { id: id, fav: true, row: x.row, items: [{ name: x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c }] } : null;
   }
+  if (id.charAt(0) === 'R') return recipe_(id.slice(1));
   return draft_(id) || findMeal_(id);
 }
 
@@ -1355,6 +1371,8 @@ function putDay_(name, date, value, col) {
 
 function onFood_(chatId, msg, text, album) {
   const cache = CacheService.getScriptCache();
+  const about = text && repliedKey_(msg);
+  if (about && about[0] === 'rl') return rewriteRecipe_(chatId, { act: 'a', key: 'R' + about[1] }, text);
   const waiting = cache.get('when');
   if (waiting) { // ждём время для черновика
     cache.remove('when');
@@ -1439,14 +1457,11 @@ function onFood_(chatId, msg, text, album) {
   if (prev && r.action === 'edit' && !sameFood_(prev.items, cleanItems_(r.items))) r.action = 'add';
   const joined = !!prev && r.action === 'edit';
   if (r.action === 'recipe') {
-    const dish = cleanItems_(r.items, 20)[0];
-    if (!dish || !dish.grams || !dish.kcal) return say_(chatId, 'Не смог посчитать рецепт. Перечислите продукты с весом и вес готового блюда.');
-    const per = scale_(dish, 100);
-    const name = saveFav_(scale_(dish, 300));
-    return say_(chatId, 'Рецепт сохранён: ' + name + '\nВсего ' + fmt_(dish.grams) + ' г, ' + fmt_(dish.kcal) + ' ккал\n' +
-      'На 100 г: ' + fmt_(per.kcal) + ' ккал, ' + bju_(per) +
-      (r.comment ? '\n' + String(r.comment).slice(0, 300) : '') +
-      '\n\nВ дневник пока не записал. Когда поедите, пришлите: «' + name + ' 350».');
+    const list = cleanItems_(r.items, 20).filter(function (x) { return x.grams || x.kcal; });
+    if (!list.length || !total_(list).kcal) return say_(chatId, 'Не смог посчитать рецепт. Перечислите продукты с весом и вес готового блюда.');
+    const rec = saveRecipe_(cleanName_(r.recipe_name) || list[0].name, list, Math.round(num_(r.cooked_grams)) || 0);
+    return showRecipe_(chatId, rec, (rec.replaced ? 'Рецепт с таким названием уже был, состав заменил.' : 'Рецепт сохранён.') + (r.comment ? ' ' + String(r.comment).slice(0, 300) : '') +
+      '\nВ дневник пока не записал. Когда поедите, пришлите: «' + rec.name + ' 350».');
   }
   const labels = (Array.isArray(r.items) ? r.items : []).some(function (x) { return x.per100 && num_(x.per100.kcal) > 0; });
   const items = r.action === 'edit' && meal && !labels ? keepExact_(cleanItems_(r.items), meal.items) : cleanItems_(r.items);
@@ -1611,15 +1626,20 @@ function pickMedia_(m) {
   return null;
 }
 
-function repliedMealId_(msg) {
+/** Первая кнопка сообщения, на которое ответили: по ней видно, о чём речь. */
+function repliedKey_(msg) {
   const k = msg.reply_to_message && msg.reply_to_message.reply_markup && msg.reply_to_message.reply_markup.inline_keyboard;
-  const d = String((k && k[0] && k[0][0] && k[0][0].callback_data) || '').split(':');
-  return d[0] === 'del' || (d[0] === 'en' && d[1].charAt(0) !== 'F') ? d[1] : d[0] === 'd' ? d[2] : d[0] === 'dl' ? d[3] : null;
+  return String((k && k[0] && k[0][0] && k[0][0].callback_data) || '').split(':');
+}
+
+function repliedMealId_(msg) {
+  const d = repliedKey_(msg);
+  return d[0] === 'del' || (d[0] === 'en' && !/^[FR]/.test(d[1])) ? d[1] : d[0] === 'd' ? d[2] : d[0] === 'dl' ? d[3] : null;
 }
 
 function cleanItems_(items, k) {
   const n = function (v, max) { return Math.min(max * (k || 1), Math.max(0, r1_(num_(v) || 0))); };
-  return (Array.isArray(items) ? items : []).slice(0, 20).map(function (i) {
+  return (Array.isArray(items) ? items : []).slice(0, k ? 40 : 20).map(function (i) {
     const name = cleanName_(i.name) || 'Блюдо';
     const grams = Math.round(n(i.grams, 5000));
     const label = i.per100;
@@ -1682,7 +1702,7 @@ const TIPS = {
     '',
     'Едите то же, что вчера? Кнопка «Повторить».',
     '',
-    'Готовите сразу много? Один раз посчитайте через /recipe, потом пишите только вес порции.',
+    'Готовите сразу много? Один раз посчитайте через /recipe, потом пишите только вес порции. Состав можно посмотреть и поменять там же.',
     '',
     'Другая порция? Кнопка «Другой вес» или просто «250 г» в ответ на черновик.',
   ]],
@@ -1819,10 +1839,14 @@ function itemCard_(chatId, meal, i, title, messageId) {
   const key = meal.id + ':' + i + ':' + mark_(x.name);
   const b = function (text, act) { return { text: text, callback_data: 'e' + act + ':' + key }; };
   const today = day_(new Date(), 0);
-  const logged = !meal.draft && !meal.fav;
+  const logged = !meal.draft && !meal.fav && !meal.recipe;
   const day = !logged || meal.date === today ? '' : meal.date === shiftDate_(today, -1) ? ', вчера' : ', ' + short_(meal.date);
-  const place = meal.fav ? '⭐ Избранное' : meal.draft ? 'Ещё не записано' : (meal.type || mealByTime_(meal.time)) + day + ', ' + meal.time;
-  const keys = [[b('Название', 'n'), b('Вес', 'w'), b('КБЖУ', 'k')], [b(meal.fav ? 'Убрать из избранного' : 'Удалить', 'd')]];
+  const place = meal.recipe ? '📖 ' + meal.name : meal.fav ? '⭐ Избранное' : meal.draft ? 'Ещё не записано' : (meal.type || mealByTime_(meal.time)) + day + ', ' + meal.time;
+  // У рецепта КБЖУ считается из состава, поэтому руками правим не цифры, а продукты.
+  const composed = meal.fav && recipe_(meal.id.slice(1));
+  const keys = [[b('Название', 'n'), b('Вес', 'w')], [b(meal.fav ? 'Убрать из избранного' : meal.recipe ? 'Убрать из рецепта' : 'Удалить', 'd')]];
+  keys[0].push(composed ? { text: '📖 Состав', callback_data: 'rv:' + meal.id.slice(1) } : b('КБЖУ', 'k'));
+  if (meal.recipe) keys.push([{ text: '← К рецепту', callback_data: 'rv:' + meal.id.slice(1) }]);
   if (logged) keys[1].unshift(b('Время', 't'));
   if (meal.fav) keys.push([{ text: '▶️ Записать в дневник', callback_data: 'f:' + meal.id.slice(1) }, { text: '← К списку', callback_data: 'fx' }]);
   if (meal.draft) keys.push([{ text: '← Назад', callback_data: 'dv:' + meal.id }]);
@@ -1837,6 +1861,14 @@ function onEditItem_(chatId, act, key, messageId) {
   if (i < 0) return say_(chatId, 'Эта запись уже изменилась. Откройте список заново: /edit');
   if (act === 'i') return itemCard_(chatId, meal, i, '', messageId);
   const x = meal.items[i];
+  if (act === 'd' && meal.recipe) {
+    if (meal.items.length < 2) return say_(chatId, 'Это последний продукт. Чтобы удалить рецепт целиком, уберите его из избранного: /fav');
+    const m = changeMeal_(meal.id, function (y) {
+      const n = itemIndex_(y, key);
+      if (n >= 0) y.items.splice(n, 1);
+    });
+    return showRecipe_(chatId, m, 'Убрал: ' + x.name + '.', messageId);
+  }
   if (act === 'd') {
     changeMeal_(meal.id, function (m) {
       const n = itemIndex_(m, key);
@@ -1850,9 +1882,9 @@ function onEditItem_(chatId, act, key, messageId) {
     dropCards_(chatId, meal.id, messageId);
     return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: 'Удалил: ' + x.name + (meal.date ? '\n\n' + dayLine_(meal.date) : ''), reply_markup: { inline_keyboard: back.length ? [back] : [] } });
   }
-  const asked = say_(chatId, act === 'n' ? 'Сейчас: ' + x.name + '. Напишите новое название или «отмена».' : act === 'w' ? x.name + ': сейчас ' + x.grams + ' г. Напишите ' + (meal.fav ? 'обычную порцию' : 'верный вес') + ' в граммах, КБЖУ пересчитаю сам.' + (meal.favId ? ' Избранное не изменится.' : '')
+  const asked = say_(chatId, act === 'n' ? 'Сейчас: ' + x.name + '. Напишите новое название или «отмена».' : act === 'w' ? x.name + ': сейчас ' + x.grams + ' г. Напишите ' + (meal.fav ? 'обычную порцию' : meal.recipe ? 'новый вес' : 'верный вес') + ' в граммах, КБЖУ пересчитаю сам.' + (meal.favId ? ' Избранное не изменится.' : '')
     : act === 't' ? x.name + ': сейчас ' + meal.time + '. Напишите верное время, например 8:30. День не изменится. Чтобы сменить и день: «вчера 20:15» или «25.12 13:00».'
-      : x.name + ', ' + x.grams + ' г. Напишите 4 числа за всю порцию: ккал, белки, жиры, углеводы. Например: 212 32 9 3');
+      : x.name + ', ' + x.grams + ' г. Напишите 4 числа за весь этот вес: ккал, белки, жиры, углеводы. Например: 212 32 9 3');
   CacheService.getScriptCache().put('edit', JSON.stringify({ act: act, key: key, ask: (asked || {}).message_id }), 900);
   CacheService.getScriptCache().remove('askWeight'); // теперь число - это еда, а не вес тела
 }
@@ -1870,6 +1902,8 @@ function saveEdit_(chatId, e, text) {
     say_(chatId, 'Хорошо, оставил как было.');
     return true;
   }
+  if (e.act === 'a') return rewriteRecipe_(chatId, e, text);
+  if (e.act === 'c') return saveCooked_(chatId, e, text);
   let fn = null;
   if (e.act === 'n') {
     const name = cleanName_(text);
@@ -1912,6 +1946,7 @@ function saveEdit_(chatId, e, text) {
     return moved;
   });
   if (!meal || i < 0) say_(chatId, 'Эта запись уже изменилась. Откройте список заново: /edit');
+  else if (meal.recipe) showRecipe_(chatId, meal, 'Исправил: ' + meal.items[i].name + '.');
   else if (meal.draft) draftCard_(chatId, meal, 'Исправил:');
   else {
     if (moved) dropCards_(chatId, meal.id); // у перенесённого блюда своя карточка, а прежняя показывает старое время
@@ -1919,6 +1954,210 @@ function saveEdit_(chatId, e, text) {
   }
   return true;
 }
+
+/* ===== Рецепты: состав лежит на листе «Рецепты», готовое блюдо - в избранном под тем же ID ===== */
+
+function recipes_() {
+  if (RUN.recipes) return RUN.recipes;
+  const sh = book_().getSheetByName(RECIPE_SHEET);
+  const last = sh ? sh.getLastRow() : 0;
+  const out = {};
+  if (last > 1) {
+    sh.getRange(2, 1, last - 1, 9).getValues().forEach(function (r, i) {
+      if (!r[1]) return;
+      // Строку, дописанную руками без ID, узнаём по названию рецепта.
+      const own = String(r[8] || '') || (favs_().filter(function (f) { return favKey_(f.name) === favKey_(r[0]); })[0] || {}).id;
+      const fav = favs_().filter(function (f) { return f.id === own; })[0];
+      if (!fav) return;
+      const x = out[own] = out[own] || { id: 'R' + own, recipe: true, name: fav.name, cooked: 0, items: [], rows: [] };
+      x.cooked = x.cooked || Math.round(num_(r[7])) || 0;
+      x.rows.push(i + 2);
+      x.items.push({ name: String(r[1]).trim(), grams: num_(r[2]) || 0, kcal: num_(r[3]) || 0, p: num_(r[4]) || 0, f: num_(r[5]) || 0, c: num_(r[6]) || 0 });
+    });
+  }
+  Object.keys(out).forEach(function (k) { out[k].cooked = out[k].cooked || rawGrams_(out[k].items) || 1; });
+  return RUN.recipes = out;
+}
+
+function recipe_(favId) { return recipes_()[favId] || null; }
+
+function rawGrams_(items) { return Math.round(items.reduce(function (n, x) { return n + x.grams; }, 0)); }
+
+/** Всё готовое блюдо одной строкой. */
+function dish_(rec) {
+  const sum = function (k) { return r1_(rec.items.reduce(function (n, x) { return n + x[k]; }, 0)); };
+  return { name: rec.name, grams: rec.cooked, kcal: sum('kcal'), p: sum('p'), f: sum('f'), c: sum('c') };
+}
+
+/** Записывает состав и пересчитывает порцию в избранном. Вызывать под блокировкой. */
+function writeRecipe_(rec) {
+  const sh = sheet_(RECIPE_SHEET);
+  const start = sh.getLastRow() + 1;
+  const missing = start + rec.items.length - 1 - sh.getMaxRows();
+  if (missing > 0) sh.insertRowsAfter(sh.getMaxRows(), missing);
+  sh.getRange(start, 1, rec.items.length, 9).setValues(rec.items.map(function (x) {
+    return [rec.name, x.name, x.grams, x.kcal, x.p, x.f, x.c, rec.cooked, rec.id.slice(1)];
+  }));
+  (rec.rows || []).slice().reverse().forEach(function (row) { deleteRow_(sh, row); });
+  RUN.recipes = null;
+  syncFav_(rec);
+}
+
+function syncFav_(rec) {
+  const fav = favs_().filter(function (f) { return 'R' + f.id === rec.id; })[0];
+  if (!fav) return;
+  const x = scale_(dish_(rec), fav.grams || 300);
+  sheet_(FAV_SHEET).getRange(fav.row, 2, 1, 5).setValues([[x.grams, x.kcal, x.p, x.f, x.c]]);
+  RUN.favs = null;
+}
+
+/** Рецепт с тем же названием заменяется. */
+function saveRecipe_(name, items, cooked) {
+  return locked_(function () {
+    RUN.favs = null;
+    RUN.recipes = null;
+    const rec = { recipe: true, name: name, items: items, cooked: cooked || rawGrams_(items) || 1 };
+    rec.name = saveFav_(Object.assign(scale_(dish_(rec), 300), { recipe: true }));
+    const id = favs_().filter(function (f) { return favKey_(f.name) === favKey_(rec.name); })[0].id;
+    const old = recipe_(id);
+    rec.id = 'R' + id;
+    rec.rows = old ? old.rows : [];
+    rec.replaced = !!old;
+    writeRecipe_(rec);
+    return rec;
+  });
+}
+
+function dropRecipe_(favId) {
+  const sh = book_().getSheetByName(RECIPE_SHEET);
+  const last = sh ? sh.getLastRow() : 0;
+  if (last < 2) return;
+  const ids = sh.getRange(2, 9, last - 1, 1).getValues();
+  for (let i = ids.length - 1; i >= 0; i--) if (String(ids[i][0]) === favId) deleteRow_(sh, i + 2);
+  RUN.recipes = null;
+}
+
+/** Правит состав. Готового становится больше или меньше на столько же; прежний вес можно вернуть кнопкой. */
+function changeRecipe_(rec, fn) {
+  const raw = rawGrams_(rec.items);
+  const cooked = rec.cooked;
+  fn(rec);
+  if (!rec.items.length) return null;
+  if (rec.cooked === cooked) {
+    const next = cooked + rawGrams_(rec.items) - raw;
+    rec.cooked = next > 0 ? next : rawGrams_(rec.items) || 1;
+    if (rec.cooked !== cooked) rec.was = cooked;
+  }
+  writeRecipe_(rec);
+  return rec;
+}
+
+function showRecipe_(chatId, rec, note, messageId) {
+  const dish = dish_(rec);
+  const per = scale_(dish, 100);
+  const id = rec.id.slice(1);
+  const lines = [b_('📖 ' + rec.name), 'Готового: ' + fmt_(dish.grams) + ' г · ' + fmt_(dish.kcal) + ' ккал', 'На 100 г: ' + b_(fmt_(per.kcal) + ' ккал') + ' · ' + bju_(per),
+    quote_(rec.items.map(function (x) { return x.name + ' · ' + fmt_(x.grams) + ' г · ' + fmt_(x.kcal) + ' ккал'; }).join('\n'))];
+  if (note) lines.push('', note);
+  if (rec.was) lines.push((note ? '' : '\n') + 'Вес готового поменял так же: было ' + fmt_(rec.was) + ' г, стало ' + fmt_(rec.cooked) + ' г. Если взвесили, укажите точный.');
+  // «Состав» должна быть первой: по ней бот узнаёт рецепт, на который вы отвечаете.
+  const rows = [[{ text: '✏️ Состав', callback_data: 'rl:' + id }, { text: '⚖️ Вес готового', callback_data: 'rc:' + id }],
+    [{ text: '➕ Добавить или поменять словами', callback_data: 'ra:' + id }], [{ text: '▶️ Записать в дневник', callback_data: 'f:' + id }], [open_('← Все рецепты', 'recipe')]];
+  if (rec.was) rows.unshift([{ text: '✏️ Состав', callback_data: 'rl:' + id }, { text: '↩️ Оставить ' + fmt_(rec.was) + ' г', callback_data: 'rg:' + id + ':' + rec.was }]);
+  if (rec.was) rows[1].shift();
+  return card_(chatId, rec.id, lines.join('\n'), rows, messageId);
+}
+
+function onRecipe_(chatId, act, id, value, messageId) {
+  const rec = recipe_(id);
+  if (!rec) return say_(chatId, 'Этого рецепта уже нет. Список: /recipe');
+  if (act === 'v') return showRecipe_(chatId, rec, '', messageId);
+  if (act === 'l') {
+    return card_(chatId, rec.id, b_('📖 ' + rec.name) + '\nКакой продукт изменить или убрать?', rec.items.map(function (x, i) {
+      return [{ text: cut_(x.name, 38) + ' · ' + fmt_(x.grams) + ' г', callback_data: 'ei:' + rec.id + ':' + i + ':' + mark_(x.name) }];
+    }).concat([[{ text: '← К рецепту', callback_data: 'rv:' + id }]]), messageId, true);
+  }
+  if (act === 'g') {
+    const m = changeMeal_(rec.id, function (x) { x.cooked = Math.max(1, Math.round(Number(value)) || x.cooked); });
+    return m && showRecipe_(chatId, m, 'Вес готового: ' + fmt_(m.cooked) + ' г.', messageId);
+  }
+  const asked = say_(chatId, act === 'c'
+    ? rec.name + ': сейчас готового ' + fmt_(rec.cooked) + ' г. Напишите, сколько вышло, например: 3500 г или 3,5 кг.'
+    : rec.name + ': напишите, что поменять, например: «добавь нут 200 г», «без масла», «мяса было 1 кг, а морковь 800 г». Или «отмена».');
+  const cache = CacheService.getScriptCache();
+  cache.put('edit', JSON.stringify({ act: act, key: rec.id, ask: (asked || {}).message_id }), 900);
+  cache.remove('askWeight');
+}
+
+function saveCooked_(chatId, e, text) {
+  const m = text.match(/^(\d+(?:[.,]\d+)?)\s*(кг|г|гр|грамм|граммов|л|мл)?\.?$/i);
+  const g = m ? Math.round(num_(m[1]) * (/^(кг|л)$/i.test(m[2] || '') ? 1000 : 1)) : 0;
+  if (!m) return false;
+  if (g < 10 || g > 100000) return askAgain_(chatId, e, 'Нужен вес готового блюда, например: 3500 г или 3,5 кг. Или «отмена».');
+  const rec = changeMeal_(e.key, function (x) { x.cooked = g; });
+  if (rec) showRecipe_(chatId, rec, 'Вес готового: ' + fmt_(g) + ' г.');
+  else say_(chatId, 'Этого рецепта уже нет. Список: /recipe');
+  return true;
+}
+
+/** «Добавь нут 200 г», «без масла»: ИИ возвращает весь состав, а что изменилось, проверяет и показывает код. */
+function rewriteRecipe_(chatId, e, text) {
+  const old = getMeal_(e.key);
+  if (!old) {
+    say_(chatId, 'Этого рецепта уже нет. Список: /recipe');
+    return true;
+  }
+  status_(chatId, 'Меняю рецепт...');
+  const r = callGemini_(RECIPE_PROMPT, [{ text: JSON.stringify({ name: old.name, cooked_grams: old.cooked,
+    items: old.items.map(function (x) { return { name: x.name, grams: x.grams, kcal: x.kcal, protein: x.p, fat: x.f, carbs: x.c }; }), request: text.slice(0, 1000) }) }], RECIPE_SCHEMA);
+  if (!r) {
+    say_(chatId, failText_().replace('Ничего не записал', 'Рецепт не изменил'));
+    return true;
+  }
+  const items = keepExact_(cleanItems_(r.items, 20).filter(function (x) { return x.grams || x.kcal; }), old.items);
+  const cooked = Math.round(num_(r.cooked_grams)) || 0;
+  const diff = recipeDiff_(old.items, items);
+  if (!items.length || (!diff && (!cooked || cooked === old.cooked))) {
+    say_(chatId, String(r.comment || 'Не понял, что поменять. Напишите, например: «добавь нут 200 г» или «без масла».').slice(0, 500) + '\nРецепт не изменил.');
+    return true;
+  }
+  const rec = changeMeal_(e.key, function (x) {
+    x.items = items;
+    if (cooked) x.cooked = cooked;
+  });
+  if (rec) showRecipe_(chatId, rec, (diff || 'Вес готового: ' + fmt_(rec.cooked) + ' г.') + (r.comment ? '\n' + String(r.comment).slice(0, 300) : ''));
+  else say_(chatId, 'Этого рецепта уже нет. Список: /recipe');
+  return true;
+}
+
+function recipeDiff_(old, now) {
+  const by = function (list) { return list.reduce(function (o, x) { o[key_(x.name)] = x; return o; }, {}); };
+  const a = by(old);
+  const b = by(now);
+  const added = now.filter(function (x) { return !a[key_(x.name)]; }).map(function (x) { return x.name + ' ' + fmt_(x.grams) + ' г'; });
+  const gone = old.filter(function (x) { return !b[key_(x.name)]; }).map(function (x) { return x.name; });
+  const changed = now.filter(function (x) { const y = a[key_(x.name)]; return y && (y.grams !== x.grams || Math.round(y.kcal) !== Math.round(x.kcal)); })
+    .map(function (x) { const y = a[key_(x.name)]; return x.name + (y.grams !== x.grams ? ' ' + fmt_(y.grams) + ' → ' + fmt_(x.grams) + ' г' : ' ' + fmt_(y.kcal) + ' → ' + fmt_(x.kcal) + ' ккал'); });
+  return [['Добавил', added], ['Убрал', gone], ['Поменял', changed]].filter(function (x) { return x[1].length; })
+    .map(function (x) { return x[0] + ': ' + x[1].join(', ') + '.'; }).join('\n');
+}
+
+const RECIPE_PROMPT = [
+  'Измени рецепт блюда по просьбе request. Страна: ' + COUNTRY + '.',
+  'В items верни ВЕСЬ состав после правки. Продукты, о которых не просили, верни без изменений: то же название, вес, цифры и порядок.',
+  'grams - сырой вес продукта в блюде, kcal, protein, fat, carbs - за весь этот вес, с десятыми. При смене веса пересчитай пропорционально.',
+  'Не добавляй продукты, о которых не просили. Если вес нового продукта не назван, возьми обычный для такого блюда и скажи об этом в comment.',
+  'cooked_grams: новый вес готового блюда, только если человек его назвал, иначе 0.',
+  'Если просьба непонятна или не о рецепте, верни items без изменений и коротко объясни в comment. Иначе comment пустой. Отвечай по-русски.',
+  'Верни только JSON вида {"items":[{"name":"","grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0}],"cooked_grams":0,"comment":""}',
+].join('\n');
+
+const RECIPE_SCHEMA = { type: 'object', properties: {
+  items: { type: 'array', items: { type: 'object',
+    properties: { name: { type: 'string' }, grams: { type: 'number' }, kcal: { type: 'number' }, protein: { type: 'number' }, fat: { type: 'number' }, carbs: { type: 'number' } },
+    required: ['name', 'grams', 'kcal', 'protein', 'fat', 'carbs'] } },
+  cooked_grams: { type: 'number' }, comment: { type: 'string' },
+}, required: ['items', 'cooked_grams', 'comment'] };
 
 /* ===== Повтор ===== */
 
@@ -2270,7 +2509,7 @@ const PROMPT = [
   'При переносе (ел в другое время или день) заполни time, meal и, только если меняется или назван день, move_date в виде ГГГГ-ММ-ДД. Если перенести надо не все блюда записи, перечисли их номера в items (с единицы) в move_items, иначе пустой список.',
   'Если просят исправить сразу несколько разных записей, исправь первую и скажи в comment прислать остальные по одной.',
   'В comment не сообщай, что ты что-то изменил: это покажет сам бот.',
-  '- recipe: только если просит сохранить рецепт. В items верни ОДНУ строку: короткое название, grams - вес всего готового блюда, остальное - сумма по всем продуктам. Если вес готового не назван, оцени его с учётом воды и уварки и скажи об этом в comment.',
+  '- recipe: только если просит сохранить рецепт. В items верни КАЖДЫЙ продукт отдельной строкой: grams - сырой вес, КБЖУ - за весь этот вес, per100 нулями. Воду не пиши. recipe_name - короткое название блюда, cooked_grams - вес всего готового блюда. Если он не назван, оцени его с учётом воды и уварки и скажи об этом в comment. Для остальных action recipe_name пустой, cooked_grams 0.',
   '- chat: человек не сообщает о съеденном, а спрашивает, просит совета, рассуждает или продолжает разговор. В comment дословно запиши его реплику (для аудио - расшифровку), сам не отвечай.',
   '- none: еды нет и ничего не понятно. Кратко напиши об этом в comment.',
   'Если фото несколько: найди еду на КАЖДОМ и верни всё. Но одно и то же блюдо с разных ракурсов, до и после, или упаковку и её этикетку считай один раз.',
@@ -2282,7 +2521,7 @@ const PROMPT = [
   'basis: откуда КБЖУ. label - прочитал с этикетки для всех блюд, mixed - только для части, estimate - оценил сам или этикетка не читается. Не пиши label, если цифры не видны.',
   'days_ago: 0 - сегодня, 1 - вчера и так далее. Если для новой еды названа дата («25.12», «в пятницу»), заполни move_date, а days_ago оставь 0.',
   'comment: одно короткое предложение, если главное допущение сильно влияет на оценку, иначе пустая строка.',
-  'Ответ - только JSON вида {"action":"add","days_ago":0,"time":"","items":[{"name":"","grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0,"per100":{"kcal":0,"protein":0,"fat":0,"carbs":0}}],"comment":"","basis":"estimate","ate":false,"meal":"auto","target":0,"move_date":"","move_items":[],"question":"","options":[{"label":"","item":0,"grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0}]}',
+  'Ответ - только JSON вида {"action":"add","days_ago":0,"time":"","items":[{"name":"","grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0,"per100":{"kcal":0,"protein":0,"fat":0,"carbs":0}}],"comment":"","basis":"estimate","ate":false,"meal":"auto","target":0,"move_date":"","move_items":[],"recipe_name":"","cooked_grams":0,"question":"","options":[{"label":"","item":0,"grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0}]}',
 ].join('\n');
 
 const SCHEMA = {
@@ -2307,6 +2546,8 @@ const SCHEMA = {
     target: { type: 'integer' },
     move_date: { type: 'string' },
     move_items: { type: 'array', items: { type: 'integer' } },
+    recipe_name: { type: 'string' },
+    cooked_grams: { type: 'number' },
     question: { type: 'string' },
     options: { type: 'array', items: {
       type: 'object',
@@ -2315,7 +2556,7 @@ const SCHEMA = {
       required: ['label', 'item', 'grams', 'kcal', 'protein', 'fat', 'carbs'],
     } },
   },
-  required: ['action', 'days_ago', 'time', 'items', 'comment', 'basis', 'ate', 'meal', 'target', 'move_date', 'move_items', 'question', 'options'],
+  required: ['action', 'days_ago', 'time', 'items', 'comment', 'basis', 'ate', 'meal', 'target', 'move_date', 'move_items', 'recipe_name', 'cooked_grams', 'question', 'options'],
 };
 
 function askGemini_(parts, meals, isReply, isNext) {
@@ -2479,14 +2720,19 @@ function mealByTime_(time) {
 function changeMeal_(id, fn) {
   return locked_(function () {
     RUN.favs = null;
+    RUN.recipes = null;
     const meal = getMeal_(id);
     if (!meal) return null;
+    if (meal.recipe) return changeRecipe_(meal, fn);
     if (meal.draft || meal.fav) {
       fn(meal);
       const x = meal.items[0];
       if (meal.draft) x ? setJson_('D_' + id, meal) : delProp_('D_' + id);
       else if (x) sheet_(FAV_SHEET).getRange(meal.row, 1, 1, 6).setValues([[x.name, x.grams, x.kcal, x.p, x.f, x.c]]);
-      else deleteRow_(sheet_(FAV_SHEET), meal.row);
+      else {
+        deleteRow_(sheet_(FAV_SHEET), meal.row);
+        dropRecipe_(meal.id.slice(1));
+      }
       RUN.favs = null;
       return meal;
     }
@@ -2724,6 +2970,13 @@ function decorate_(ss) {
   if (isNew || prop_('STYLE') !== STYLE) styleView_(ss, view);
   rebuildDays_(ss);
   makeCharts_(ss, view);
+  if (prop_('RECIPE_STYLE') !== '1') {
+    const sh = sheet_(RECIPE_SHEET);
+    [200, 220, 75, 75, 80, 80, 100, 130, 60].forEach(function (px, i) { sh.setColumnWidth(i + 1, px); });
+    sh.getRange(1, 1, 1, 9).setBackground(COLOR.main).setFontColor('#ffffff').setFontWeight('bold').setWrap(true);
+    sh.hideColumns(9);
+    setProp_('RECIPE_STYLE', '1');
+  }
   if (prop_('STYLE') === STYLE) return;
 
   const widths = {};
@@ -2814,6 +3067,11 @@ function makeCharts_(ss, view) {
 
 /** Срабатывает сам, когда вы правите «Дневник» или «Вес» руками. */
 function onEdit(e) {
+  if (e && e.range && e.range.getSheet().getName() === RECIPE_SHEET) { // состав поправили руками: пересчитываем порцию в избранном
+    RUN = newRun_();
+    RUN.book = e.source;
+    Object.keys(recipes_()).forEach(function (id) { syncFav_(recipes_()[id]); });
+  }
   if (e && e.range && [LOG_SHEET, WEIGHT_SHEET].indexOf(e.range.getSheet().getName()) >= 0) rebuildDays_(e.source);
 }
 
