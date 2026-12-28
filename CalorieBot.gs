@@ -76,7 +76,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-R'; // setup сверяет её с опубликованной
+const VERSION = '28-12-S'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -410,6 +410,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
   if (cmd === 'waist') {
     if (!arg) {
       CacheService.getScriptCache().put('askWeight', 'waist', 900);
+      CacheService.getScriptCache().remove('edit');
       const v = dayValues_(WEIGHT_SHEET, 3);
       return say_(chatId, (Object.keys(v).length ? changeText_('Последняя талия', v, 'см') + '\n\n' : '') + 'Напишите талию в см, например: 85. Меряйте утром, на уровне пупка, не втягивая живот.');
     }
@@ -474,6 +475,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     if (!p || !p.sex) return say_(chatId, 'Сначала пройдите анкету: /profile');
     if (!arg || MENU[text]) {
       CacheService.getScriptCache().put('askWeight', 'weight', 900);
+      CacheService.getScriptCache().remove('edit');
       const known = Object.keys(dayValues_(WEIGHT_SHEET)).length;
       return say_(chatId, (known ? weightText_().replace('Вес записан', 'Последний вес') + '\n\n' : '') + 'Напишите новый вес в кг, например: 80,5', [[open_('📏 Записать талию', 'waist')]]);
     }
@@ -678,6 +680,15 @@ function cardDay_(cb) {
   return day_(cb.message.date ? new Date(cb.message.date * 1000) : new Date(), 0);
 }
 
+/** Черновик открыли в другой день: закрепляем за ним его день, чтобы «Обед, 13:00» не попал на сегодня. */
+function pinDay_(id, day) {
+  if (day >= day_(new Date(), 0)) return;
+  locked_(function () {
+    const d = draft_(id);
+    if (d && !d.day) setJson_('D_' + id, Object.assign(d, { day: day }));
+  });
+}
+
 /** Черновика нет: либо уже записан - показываем запись, либо удалён. */
 function already_(chatId, id, messageId) {
   const m = findMeal_(id);
@@ -690,6 +701,7 @@ function onButton_(chatId, cb) {
   // Ответ на эти кнопки встаёт на место сообщения с кнопкой: say_ сам поправит его.
   if (['g', 'n', 'del', 'fa', 'fo', 'fx', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
     /^c:(goal|check|waist|fav)$/.test(cb.data)) RUN.status = cb.message.message_id;
+  if (['s', 'q', 'dv', 'mv'].indexOf(a[0]) >= 0) pinDay_(a[1], cardDay_(cb));
   if (a[0] === 'p') {
     const state = getJson_('STATE');
     if (!state) {
@@ -782,10 +794,9 @@ function onButton_(chatId, cb) {
     return m ? showMeal_(chatId, m, 'Записано:', cb.message.message_id) : say_(chatId, 'Этой записи уже нет.');
   }
   if (a[0] === 'do') { // из /drafts: карточка новым сообщением, чтобы список остался
-    const d = draft_(a[1]);
-    if (!d) return say_(chatId, 'Этого черновика уже нет: записан или удалён. Обновить список: /drafts');
-    const old = !d.day && day_(new Date(d.at), 0) !== day_(new Date(), 0);
-    return draftCard_(chatId, d, '', old ? 'Черновик от ' + draftTime_(d) + '. Если ели не сегодня, нажмите «Другой день».' : '');
+    if (!draft_(a[1])) return say_(chatId, 'Этого черновика уже нет: записан или удалён. Обновить список: /drafts');
+    pinDay_(a[1], day_(new Date(draft_(a[1]).at), 0));
+    return draftCard_(chatId, draft_(a[1]));
   }
   if (a[0] === 'df') { // правим само избранное, а начатую запись убираем
     const d = draft_(a[1]);
@@ -1033,6 +1044,7 @@ function draftCard_(chatId, d, title, comment, question, messageId, hint) {
   if (hint) lines.push('', hint);
   lines.push('', b_('Ещё не записано. ' + (d.day ? 'Запишу на ' + weekday_(d.day) + ' ' + short_(d.day) + ', когда ели?' : 'Когда ели?')), 'Кнопкой или текстом: ' + (d.day ? '13:30' : '8:30, вчера 20:15, 25.12 обед') + (one ? '\nДругой вес: просто напишите 250 г' : ''));
   CacheService.getScriptCache().put('when', d.id, 21600);
+  CacheService.getScriptCache().remove('askWeight'); // теперь число - это еда, а не вес тела
   const text = lines.join('\n');
   card_(chatId, d.id, text, rows, messageId);
 }
@@ -1842,6 +1854,7 @@ function onEditItem_(chatId, act, key, messageId) {
     : act === 't' ? x.name + ': сейчас ' + meal.time + '. Напишите верное время, например 8:30. День не изменится. Чтобы сменить и день: «вчера 20:15» или «25.12 13:00».'
       : x.name + ', ' + x.grams + ' г. Напишите 4 числа за всю порцию: ккал, белки, жиры, углеводы. Например: 212 32 9 3');
   CacheService.getScriptCache().put('edit', JSON.stringify({ act: act, key: key, ask: (asked || {}).message_id }), 900);
+  CacheService.getScriptCache().remove('askWeight'); // теперь число - это еда, а не вес тела
 }
 
 /** Ответ не подошёл: объясняет почему и продолжает ждать. */
@@ -1867,7 +1880,8 @@ function saveEdit_(chatId, e, text) {
     if (!name) return askAgain_(chatId, e, 'Нужно название, а не только вес. Напишите его ещё раз или «отмена».');
     if (name) fn = function (m, i) { m.items[i].name = name; };
   } else if (e.act === 'w') {
-    const g = /^\d{1,4}\s*(г|гр|грамм|граммов)?\.?$/i.test(text) ? num_(text) : 0;
+    const g = /^\d{1,4}\s*(г|гр|грамм|граммов)?\.?$/i.test(text) ? num_(text) : NaN;
+    if (g === 0) return askAgain_(chatId, e, 'Вес должен быть больше нуля. Напишите его в граммах или «отмена».');
     if (g) fn = function (m, i) {
       const x = m.items[i];
       m.items[i] = x.grams ? scale_(x, g) : Object.assign(x, { grams: g });
@@ -2153,7 +2167,7 @@ function onIdea_(chatId, wish) {
   if (!p.target) return say_(chatId, 'Для подсказки нужна норма. Пройдите анкету: /profile');
   const eaten = total_(rows_(book_()).filter(function (r) { return r.date === day_(new Date(), 0); }));
   const left = p.target - eaten.kcal;
-  if (left < 150) return say_(chatId, dayLine_(day_(new Date(), 0)) + '.\nЕсли голодны, поешьте спокойно: важнее среднее за неделю, а не один день.');
+  if (left < 150) return say_(chatId, dayLine_(day_(new Date(), 0)) + '\n\nЕсли голодны, поешьте спокойно' + (left < 0 ? '.' : ': важнее среднее за неделю, а не один день.'));
   status_(chatId, 'Подбираю варианты...');
   const m = p.macros;
   const data = { now: Utilities.formatDate(new Date(), TIME_ZONE, 'HH:mm'), kcal_left: left, wish: String(wish || '').slice(0, 300),
