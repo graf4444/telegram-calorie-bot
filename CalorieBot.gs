@@ -76,7 +76,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-O'; // setup сверяет её с опубликованной
+const VERSION = '28-12-P'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -482,10 +482,10 @@ function onCommand_(chatId, cmd, arg, msg, text) {
       say_(chatId, '⚠️ Сильно отличается от прошлого: ' + kg_(was[lastDay]) + '. Записал, но если это опечатка, отправьте верный вес ещё раз.');
     }
     p.weight = w;
-    if (p.manual) { // норму задал сам человек или врач: вес её не меняет
+    if (p.manual || noAdvice_(p)) { // норму задал сам человек или врач: вес её не меняет
       putDay_(WEIGHT_SHEET, day_(new Date(), 0), w);
       saveProfile_(p);
-      return say_(chatId, weightText_() + '\nНорму не менял, она ' + normSource_(p) + ': ' + fmt_(p.target) + ' ккал.');
+      return say_(chatId, weightText_() + (p.target ? '\nНорму не менял, она ' + normSource_(p) + ': ' + fmt_(p.target) + ' ккал.' : ''));
     }
     finishProfile_(chatId, p, true);
     return say_(chatId, weightText_());
@@ -671,6 +671,11 @@ function saveProfile_(p) {
   RUN.dirty = true;
 }
 
+/** День, когда пришла карточка с кнопкой. У совсем старых сообщений Telegram даты не сообщает. */
+function cardDay_(cb) {
+  return day_(cb.message.date ? new Date(cb.message.date * 1000) : new Date(), 0);
+}
+
 function onButton_(chatId, cb) {
   tg_('answerCallbackQuery', { callback_query_id: cb.id });
   const a = String(cb.data || '').split(':');
@@ -698,7 +703,8 @@ function onButton_(chatId, cb) {
     return m ? showMeal_(chatId, m, 'Уточнил (' + opt.label + '):', cb.message.message_id) : say_(chatId, 'Этой записи уже нет.');
   }
   if (a[0] === 'd') { // d:<когда>:<черновик>
-    const when = a[1] === 'now' || a[1] === 'snack' ? null : parseWhen_('сегодня ' + a[1].slice(0, 2) + ':' + a[1].slice(2));
+    // «Обед, 13:00» на вчерашней карточке - это вчерашний обед.
+    const when = a[1] === 'now' || a[1] === 'snack' ? null : { date: cardDay_(cb), time: a[1].slice(0, 2) + ':' + a[1].slice(2), day: true };
     if (logDraft_(chatId, a[2], when, cb.message.message_id, a[1] === 'snack' ? 'Перекус' : '')) return;
     return findMeal_(a[2]) ? null : say_(chatId, 'Этого черновика уже нет. Пришлите еду ещё раз.');
   }
@@ -722,7 +728,7 @@ function onButton_(chatId, cb) {
     }
     const d = draft_(a[2]);
     if (!d) return say_(chatId, 'Этого черновика уже нет.');
-    d.day = date === day_(new Date(), 0) ? '' : date;
+    d.day = date === day_(new Date(), 0) && cardDay_(cb) === date ? '' : date;
     saveDraft_(d);
     return draftCard_(chatId, d, '', '', null, cb.message.message_id);
   }
@@ -1077,6 +1083,7 @@ function parseWhen_(text) {
   if (word) {
     let date = cell_(word, 'yyyy-MM-dd');
     if (date > today && word.split('.').length === 2) date = (Number(date.slice(0, 4)) - 1) + date.slice(4); // «30.12» в январе - прошлый год
+    if (word.split('.').length === 2 && date < shiftDate_(today, -180)) return undefined; // скорее опечатка, чем прошлый год
     return date && date <= today ? { date: date, time: time, day: true } : undefined;
   }
   // Время ещё не наступило - значит, речь о вчерашнем дне.
@@ -1425,6 +1432,17 @@ function onFood_(chatId, msg, text, album) {
     type: mealName_(r.meal) || (edit && !said ? meal.type : ''),
     items: items,
   };
+  // Названное время ещё не наступило: «ужин» чуть раньше обычного - это сейчас, а утром - вчерашний.
+  const sent = Utilities.formatDate(when, TIME_ZONE, 'HH:mm');
+  if (!edit && said > sent && !daysAgo && !newDate) {
+    const min = function (t) { return Number(t.slice(0, 2)) * 60 + Number(t.slice(3)); };
+    if (min(said) - min(sent) <= 180) {
+      entry.type = entry.type || mealByTime_(said);
+      entry.time = sent;
+    } else {
+      entry.date = day_(when, -1);
+    }
+  }
   // Опоздавшее фото альбома: альбом разобран заново целиком, старая версия заменяется.
   const save = [entry];
   if (joined) cache.put('split' + meal.id, JSON.stringify(prev.items), 21600); // чтобы можно было разделить обратно
@@ -1482,7 +1500,7 @@ function warnings_(items, comment) {
   const lines = comment ? [String(comment).slice(0, 400)] : [];
   const odd = items.filter(function (i) {
     if (i.grams && i.kcal / i.grams > 9.5) return true; // калорийнее чистого жира не бывает
-    if (i.kcal < 50 || /пив|вин|водк|коньяк|виски|шампан|коктейл|ликёр|алког/i.test(i.name)) return false;
+    if (i.kcal < 50 || /(^|[^а-яё])(пив|вин(о|а|ом)(?![а-яё])|водк|коньяк|виски|шампан|коктейл|ликёр|алког)/i.test(i.name)) return false;
     const k = (4 * i.p + 9 * i.f + 4 * i.c) / i.kcal;
     return k < 0.7 || k > 1.35;
   });
@@ -1785,7 +1803,10 @@ function onEditItem_(chatId, act, key, messageId) {
   if (act === 'i') return itemCard_(chatId, meal, i, '', messageId);
   const x = meal.items[i];
   if (act === 'd') {
-    changeMeal_(meal.id, function (m) { m.items.splice(itemIndex_(m, key), 1); });
+    changeMeal_(meal.id, function (m) {
+      const n = itemIndex_(m, key);
+      if (n >= 0) m.items.splice(n, 1); // при двойном нажатии блюда уже нет, а splice(-1) убрал бы чужое
+    });
     return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: 'Удалил: ' + x.name + (meal.date ? '\n\n' + dayLine_(meal.date) : '') });
   }
   CacheService.getScriptCache().put('edit', JSON.stringify({ act: act, key: key }), 900);
@@ -2774,7 +2795,7 @@ function leftText_(s, p) {
   const parts = [];
   if (left > 0) parts.push(b_(fmt_(left) + ' ккал'));
   if (need > 0) parts.push(b_(need + ' г белка'));
-  return (left < 0 ? 'Выше ориентира на ' + b_(fmt_(-left) + ' ккал') + ', один день ничего не решает' + (parts.length ? '\n' : '') : '') +
+  return (left < 0 ? 'Выше ориентира на ' + b_(fmt_(-left) + ' ккал') + (noAdvice_(p) ? '' : ', важнее среднее за неделю') + (parts.length ? '\n' : '') : '') +
     (parts.length ? 'Осталось: ' + parts.join(' и ') : '') + (p.macros && need <= 0 ? (left === 0 ? '' : '\n') + 'Белок набран 👍' : '');
 }
 
