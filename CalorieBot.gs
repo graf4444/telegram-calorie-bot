@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-T'; // setup сверяет её с опубликованной
+const VERSION = '28-12-U'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -882,6 +882,8 @@ function readFavs_() {
 
 function saveFav_(x) {
   const name = cleanName_(x.name) || 'Блюдо';
+  RUN.favs = null; // пока отвечал ИИ, строки в таблице могли переставить
+  RUN.recipes = null;
   const find = function (n) { return favs_().filter(function (v) { return favKey_(v.name) === favKey_(n); })[0]; };
   const same = find(name);
   // Рецепт обычной записью не затираем: то же блюдо уже есть, а похожее сохраняем рядом.
