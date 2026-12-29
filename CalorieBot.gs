@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '28-12-V'; // setup сверяет её с опубликованной
+const VERSION = '29-12-A'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -732,7 +732,8 @@ function onButton_(chatId, cb) {
     if (!opt) RUN.status = null; // карточка ещё нужна
     if (!opt) return say_(chatId, 'Этот вопрос устарел. Поправьте словами, например: «там было 250 г».');
     const m = changeMeal_(a[1], function (meal) {
-      if (meal.items[opt.index]) meal.items[opt.index] = Object.assign({}, opt.item, { name: meal.items[opt.index].name });
+      const was = meal.items[opt.index];
+      if (was) meal.items[opt.index] = keepExact_([Object.assign({}, opt.item, { name: was.name })], [was])[0];
     });
     return m ? showMeal_(chatId, m, 'Уточнил (' + opt.label + '):', cb.message.message_id) : say_(chatId, 'Этой записи уже нет.');
   }
@@ -790,9 +791,11 @@ function onButton_(chatId, cb) {
   }
   if (a[0] === 'dx') {
     if (!draft_(a[1]) && findMeal_(a[1])) return showMeal_(chatId, findMeal_(a[1]), 'Уже записано:', cb.message.message_id);
+    if (seen_(cb.data, 10)) return; // двойное нажатие стёрло бы цифры
+    const d = draft_(a[1]);
     delProp_('D_' + a[1]);
     dropCards_(chatId, a[1], cb.message.message_id);
-    return tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, text: 'Хорошо, не записываю.' });
+    return tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, text: d ? skipped_(d) : 'Хорошо, не записываю.' });
   }
   if (a[0] === 'dv' || a[0] === 'mv') { // назад к карточке
     const m = getMeal_(a[1]);
@@ -875,8 +878,9 @@ function readFavs_() {
       id = randomCode_().slice(0, 10);
       sh.getRange(i + 2, 7, 1, 1).setValues([[id]]);
     }
-    return { row: i + 2, name: String(r[0]).trim(), grams: num_(r[1]) || 0, kcal: num_(r[2]) || 0,
+    const x = { row: i + 2, name: String(r[0]).trim(), grams: num_(r[1]) || 0, kcal: num_(r[2]) || 0,
       p: num_(r[3]) || 0, f: num_(r[4]) || 0, c: num_(r[5]) || 0, id: id };
+    return Object.assign(x, { per: per100_(x) });
   }).filter(function (x) { return x.name; });
 }
 
@@ -953,7 +957,17 @@ function scale_(x, grams) {
 
 /** Калории и БЖУ храним с десятыми, иначе при пересчёте порции ошибка растёт. */
 function times_(x, k) {
-  return { name: x.name, grams: Math.round(x.grams * k), kcal: r1_(x.kcal * k), p: r1_(x.p * k), f: r1_(x.f * k), c: r1_(x.c * k) };
+  const y = { name: x.name, grams: Math.round(x.grams * k), kcal: r1_(x.kcal * k), p: r1_(x.p * k), f: r1_(x.f * k), c: r1_(x.c * k) };
+  if (x.per) y.per = x.per; // на 100 г и вес упаковки от порции не зависят
+  if (x.pack) y.pack = x.pack;
+  return y;
+}
+
+/** КБЖУ на 100 г, чтобы показать рядом с порцией. */
+function per100_(x) {
+  if (x.per || !x.grams) return x.per;
+  const y = scale_(x, 100);
+  return { kcal: y.kcal, p: y.p, f: y.f, c: y.c };
 }
 
 function r1_(n) { return Math.round(n * 10 + 1e-6) / 10; }
@@ -1002,10 +1016,13 @@ function takeDay_() {
 
 function newDraft_(chatId, x, source) {
   const d = { day: takeDay_(), favId: source === 'избранное' ? x.id : '', id: 'b' + randomCode_().slice(0, 10), draft: true, at: Date.now(), source: source,
-    items: [{ name: cleanName_(x.name) || x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c }] };
+    items: [{ name: cleanName_(x.name) || x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c, per: per100_(x) }] };
   saveDraft_(d);
   draftCard_(chatId, d);
 }
+
+/** Отказались записывать: цифры оставляем, ради них продукт могли и сфотографировать. */
+function skipped_(d) { return [b_('Не записал в дневник')].concat(itemLines_(d.items)).join('\n'); }
 
 function itemLines_(items) {
   const lines = [quote_(items.map(function (x) { return itemText_(x); }).join('\n\n'))];
@@ -1088,7 +1105,7 @@ function logDraft_(chatId, id, when, messageId, type) {
 function getMeal_(id) {
   if (id.charAt(0) === 'F') {
     const x = favs_().filter(function (v) { return 'F' + v.id === id; })[0];
-    return x ? { id: id, fav: true, row: x.row, items: [{ name: x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c }] } : null;
+    return x ? { id: id, fav: true, row: x.row, items: [{ name: x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c, per: x.per }] } : null;
   }
   if (id.charAt(0) === 'R') return recipe_(id.slice(1));
   return draft_(id) || findMeal_(id);
@@ -1113,11 +1130,13 @@ function addFavs_(chatId, id, mode) {
     list = [{ name: names_(m), grams: sum('grams'), kcal: sum('kcal'), p: sum('p'), f: sum('f'), c: sum('c') }];
   }
   if (m.draft) saveDraft_(Object.assign(m, { faved: true }));
-  sayFavs_(chatId, list.map(saveFav_), m.draft ? 'В дневник пока не записано.' : '');
+  sayFavs_(chatId, list, m.draft ? 'В дневник пока не записано.' : '');
 }
 
-function sayFavs_(chatId, names, note) {
-  say_(chatId, '⭐ В избранном: ' + names.join(', ') + (note ? '\n' + note : '') +
+function sayFavs_(chatId, list, note) {
+  const names = list.map(function (x) { return saveFav_(x); });
+  const shown = list.map(function (x, i) { return itemText_(Object.assign({}, x, { name: names[i], per: per100_(x) })); });
+  say_(chatId, b_('⭐ В избранном') + '\n' + quote_(shown.join('\n\n')) + (note ? '\n' + note : '') +
     '\nЗаписать: /fav или пришлите название и вес, например «' + cut_(names[0], 40) + ' 150».',
   [[{ text: '✏️ Изменить избранное', callback_data: 'fx' }]]);
 }
@@ -1445,7 +1464,7 @@ function onFood_(chatId, msg, text, album) {
   if (r.action === 'delete' && meal.draft) {
     delProp_('D_' + meal.id);
     dropCards_(chatId, meal.id);
-    return say_(chatId, 'Хорошо, не записываю: ' + names_(meal));
+    return say_(chatId, skipped_(meal));
   }
   if (r.action === 'delete') {
     deleteMeal_(meal.id);
@@ -1471,7 +1490,7 @@ function onFood_(chatId, msg, text, album) {
     return say_(chatId, String(r.comment || 'Не нашёл здесь еды. Напишите словами, что съели.').slice(0, 1000));
   }
 
-  if (r.action === 'favorite') return sayFavs_(chatId, items.map(saveFav_), 'В дневник не записывал.');
+  if (r.action === 'favorite') return sayFavs_(chatId, items, 'В дневник не записывал.');
 
   const when = new Date(msg.date * 1000);
   const edit = r.action === 'edit' && meal;
@@ -1646,10 +1665,14 @@ function cleanItems_(items, k) {
     const name = cleanName_(i.name) || 'Блюдо';
     const grams = Math.round(n(i.grams, 5000));
     const label = i.per100;
+    const pack = k ? 0 : Math.round(n(i.pack_grams, 5000));
     if (!k && grams && label && num_(label.kcal) > 0) { // цифры с этикетки: умножает код, а не ИИ
-      return scale_({ name: name, grams: 100, kcal: n(label.kcal, 950), p: n(label.protein, 100), f: n(label.fat, 100), c: n(label.carbs, 100) }, grams);
+      const per = { kcal: n(label.kcal, 950), p: n(label.protein, 100), f: n(label.fat, 100), c: n(label.carbs, 100) };
+      return scale_(Object.assign({ name: name, grams: 100, per: per, pack: pack }, per), grams);
     }
-    return { name: name, grams: grams, kcal: n(i.kcal, 10000), p: n(i.protein, 1000), f: n(i.fat, 1000), c: n(i.carbs, 2000) };
+    const x = { name: name, grams: grams, kcal: n(i.kcal, 10000), p: n(i.protein, 1000), f: n(i.fat, 1000), c: n(i.carbs, 2000) };
+    if (pack && grams) Object.assign(x, { pack: pack, per: per100_(x) });
+    return x;
   });
 }
 
@@ -1783,7 +1806,11 @@ function bju_(x) {
 
 /** Продукт в три короткие строки. */
 function itemText_(x, time) {
-  return b_(x.name) + '\n' + (time ? time + ' · ' : '') + fmt_(x.grams) + ' г · ' + fmt_(x.kcal) + ' ккал\n' + bju_(x);
+  const line = function (y) { return fmt_(y.kcal) + ' ккал · ' + bju_(y); };
+  const whole = x.pack && x.pack === x.grams;
+  return b_(x.name) + '\n' + (time ? time + ' · ' : '') + fmt_(x.grams) + ' г' + (whole ? ' (вся упаковка)' : '') + ' · ' + fmt_(x.kcal) + ' ккал\n' + bju_(x) +
+    (x.per && x.grams !== 100 ? '\nНа 100 г: ' + line(x.per) : '') +
+    (x.pack && !whole && x.grams ? '\nВся упаковка, ' + fmt_(x.pack) + ' г: ' + line(scale_(x.per ? Object.assign({ grams: 100 }, x.per) : x, x.pack)) : '');
 }
 
 /** Метка названия: чтобы старая кнопка не изменила другой продукт. */
@@ -1927,7 +1954,11 @@ function saveEdit_(chatId, e, text) {
     const n = text.match(/\d+(?:[.,]\d+)?/g) || [];
     if (n.length === 4 && !/[^\d\s.,;:\/а-яё-]/i.test(text)) fn = function (m, i) {
       const v = n.map(function (t) { return r1_(num_(t)); });
-      Object.assign(m.items[i], { kcal: v[0], p: v[1], f: v[2], c: v[3] });
+      const x = Object.assign(m.items[i], { kcal: v[0], p: v[1], f: v[2], c: v[3] });
+      if (x.per) {
+        delete x.per;
+        x.per = per100_(x);
+      }
     };
   } else {
     const parsed = parseWhen_(text);
@@ -2496,7 +2527,7 @@ const PROMPT = [
   'Правила:',
   '- Указанный пользователем вес или калории важнее твоей оценки. Если видна этикетка, считай по ней.',
   '- per100: если видна этикетка с КБЖУ на 100 г или 100 мл, перепиши эти числа ТОЧНО как напечатано, с десятыми, ничего не умножая и не округляя: пересчёт сделает программа. Нет такой этикетки или цифры не читаются - все нули. ккал бери, а не кДж.',
-  '- grams - съеденный вес. Если на упаковке КБЖУ только на порцию, per100 оставь нулями и посчитай сам. Если вес не назван, бери массу всей упаковки. БЖУ пиши с десятыми. Лицевая сторона и этикетка одного продукта - это одна строка.',
+  '- grams - съеденный вес. Если на упаковке КБЖУ только на порцию, per100 оставь нулями и посчитай сам. Если вес не назван, бери массу всей упаковки. pack_grams - масса нетто (или объём в мл) всей упаковки, если она напечатана и видна, даже когда съели меньше; иначе 0. БЖУ пиши с десятыми. Лицевая сторона и этикетка одного продукта - это одна строка.',
   '- Крупы, макароны, бобовые и мясо: сухой или сырой продукт и готовый отличаются по калориям в 1,3-3 раза (гречка сухая около 340 ккал на 100 г, варёная около 110). КБЖУ на упаковке обычно для сухого. Если человек сказал «варёная», «готовая» или на фото готовое блюдо, считай готовое и per100 с упаковки не заполняй. Если не ясно, вес сухого это или готового, в name уточни, что ты посчитал («Гречка варёная»), и ОБЯЗАТЕЛЬНО задай question с вариантами «готовая» и «сухая».',
   '- В name не пиши вес и количество: «Греческий йогурт Доброе», а не «...180 г».',
   '- Учитывай масло, соусы, сахар и напитки. Не занижай жирные блюда: плов, самса, лагман, манты.',
@@ -2524,7 +2555,7 @@ const PROMPT = [
   'basis: откуда КБЖУ. label - прочитал с этикетки для всех блюд, mixed - только для части, estimate - оценил сам или этикетка не читается. Не пиши label, если цифры не видны.',
   'days_ago: 0 - сегодня, 1 - вчера и так далее. Если для новой еды названа дата («25.12», «в пятницу»), заполни move_date, а days_ago оставь 0.',
   'comment: одно короткое предложение, если главное допущение сильно влияет на оценку, иначе пустая строка.',
-  'Ответ - только JSON вида {"action":"add","days_ago":0,"time":"","items":[{"name":"","grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0,"per100":{"kcal":0,"protein":0,"fat":0,"carbs":0}}],"comment":"","basis":"estimate","ate":false,"meal":"auto","target":0,"move_date":"","move_items":[],"recipe_name":"","cooked_grams":0,"question":"","options":[{"label":"","item":0,"grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0}]}',
+  'Ответ - только JSON вида {"action":"add","days_ago":0,"time":"","items":[{"name":"","grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0,"pack_grams":0,"per100":{"kcal":0,"protein":0,"fat":0,"carbs":0}}],"comment":"","basis":"estimate","ate":false,"meal":"auto","target":0,"move_date":"","move_items":[],"recipe_name":"","cooked_grams":0,"question":"","options":[{"label":"","item":0,"grams":0,"kcal":0,"protein":0,"fat":0,"carbs":0}]}',
 ].join('\n');
 
 const SCHEMA = {
@@ -2536,11 +2567,11 @@ const SCHEMA = {
     items: { type: 'array', items: {
       type: 'object',
       properties: { name: { type: 'string' }, grams: { type: 'number' }, kcal: { type: 'number' },
-        protein: { type: 'number' }, fat: { type: 'number' }, carbs: { type: 'number' },
+        protein: { type: 'number' }, fat: { type: 'number' }, carbs: { type: 'number' }, pack_grams: { type: 'number' },
         per100: { type: 'object',
           properties: { kcal: { type: 'number' }, protein: { type: 'number' }, fat: { type: 'number' }, carbs: { type: 'number' } },
           required: ['kcal', 'protein', 'fat', 'carbs'] } },
-      required: ['name', 'grams', 'kcal', 'protein', 'fat', 'carbs', 'per100'],
+      required: ['name', 'grams', 'kcal', 'protein', 'fat', 'carbs', 'pack_grams', 'per100'],
     } },
     comment: { type: 'string' },
     basis: { type: 'string', enum: ['label', 'mixed', 'estimate'] },
@@ -2567,7 +2598,8 @@ function askGemini_(parts, meals, isReply, isNext) {
   system += '\n\nСейчас ' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd HH:mm') + '.';
   if (meals && meals.length) {
     system += '\n\nЗаписи дневника: ' + JSON.stringify(meals.map(function (m, i) {
-      return { number: i + 1, draft: !!m.draft, date: m.date, time: m.time, meal: m.type, items: m.items };
+      return { number: i + 1, draft: !!m.draft, date: m.date, time: m.time, meal: m.type,
+        items: m.items.map(function (x) { return { name: x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c, pack_grams: x.pack || 0 }; }) };
     })) + '\n' + (isReply ? 'Пользователь отвечает именно на эту запись, target = 1. Если он прислал этикетку или ещё одно фото того же продукта, это edit: уточни цифры, а не добавляй продукт второй раз.' : 'Последняя запись: number ' + meals.length + '.') + (isNext
         ? ' Это фото прислано сразу после неё. Если на нём этикетка, таблица КБЖУ, другая сторона упаковки или тот же продукт, это edit с target 1: уточни название, вес и КБЖУ (per100 с этикетки), второй раз продукт не добавляй. Если названия на фото не видно, оставь прежнее. Другой продукт, другой вкус, жирность или марка - это add. Сомневаешься - add.' : '');
   }
