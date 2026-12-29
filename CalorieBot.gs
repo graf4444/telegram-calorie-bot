@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '29-12-D'; // setup сверяет её с опубликованной
+const VERSION = '29-12-E'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -704,7 +704,7 @@ function onButton_(chatId, cb) {
   tg_('answerCallbackQuery', { callback_query_id: cb.id });
   const a = String(cb.data || '').split(':');
   // Ответ на эти кнопки встаёт на место сообщения с кнопкой: say_ сам поправит его.
-  if (['g', 'n', 'del', 'fa', 'fo', 'fx', 'fl', 'fb', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
+  if (['g', 'n', 'del', 'fa', 'fo', 'fx', 'fl', 'fb', 'bk', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
     /^c:(goal|check|waist|fav|recipe)$/.test(cb.data)) RUN.status = cb.message.message_id;
   if (['s', 'q', 'dv', 'mv'].indexOf(a[0]) >= 0) pinDay_(a[1], cardDay_(cb));
   if (a[0] === 'p') {
@@ -810,8 +810,7 @@ function onButton_(chatId, cb) {
     const d = draft_(a[1]);
     const fav = d && getMeal_('F' + d.favId);
     if (!fav) return say_(chatId, 'Этого продукта уже нет в избранном.');
-    delProp_('D_' + a[1]);
-    dropCards_(chatId, a[1], cb.message.message_id);
+    closeDraft_(chatId, d, cb.message.message_id);
     return itemCard_(chatId, fav, 0, '', cb.message.message_id);
   }
   if (/^r[vlacg]$/.test(a[0])) return onRecipe_(chatId, a[0].charAt(1), a[1], a[2], cb.message.message_id);
@@ -833,18 +832,24 @@ function onButton_(chatId, cb) {
   if (a[0] === 'n') return applyCheck_(chatId);
   if (a[0] === 'f') {
     const fav = favs_().filter(function (x) { return x.id === a[1]; })[0];
-    return fav ? newDraft_(chatId, fav, 'избранное', a[2] ? cb.message.message_id : null) : say_(chatId, 'Этого продукта уже нет в избранном.');
+    return fav ? newDraft_(chatId, fav, 'избранное', cb.message.message_id) : say_(chatId, 'Этого продукта уже нет в избранном.');
   }
   if (a[0] === 'r') {
     const old = findMeal_(a[1]);
     const item = old && old.items[Number(a[2])];
-    return item ? newDraft_(chatId, item, 'повтор') : say_(chatId, 'Этой записи уже нет.');
+    return item ? newDraft_(chatId, item, 'повтор', cb.message.message_id) : say_(chatId, 'Этой записи уже нет.');
   }
   if (a[0] === 'fav' || a[0] === 'fa' || a[0] === 'fo') return addFavs_(chatId, a[1], a[0], cb.message);
   if (a[0] === 'fx' || a[0] === 'fl') return showFavs_(chatId, Number(a[1]) || 0); // fx - кнопка из старых сообщений
   if (a[0] === 'fb') { // с карточки продукта назад к списку: сообщение больше не его карточка
     dropCards_(chatId, 'F' + a[1], cb.message.message_id);
-    return showFavs_(chatId, 0);
+    return showFavs_(chatId, favPage_(a[1]));
+  }
+  if (a[0] === 'bk') { // с карточки записи назад к списку: ничего не записываем
+    const d = draft_(a[1]);
+    if (!d && findMeal_(a[1])) return already_(chatId, a[1], cb.message.message_id);
+    if (d) closeDraft_(chatId, d, cb.message.message_id);
+    return showFavs_(chatId, d ? favPage_(d.favId) : 0);
   }
   if (a[0] === 'fr') return restoreFav_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'del') {
@@ -911,7 +916,7 @@ function saveFav_(x) {
 /** Один список на всё: нажатие открывает продукт, а записать или изменить - уже на его карточке. */
 function showFavs_(chatId, page) {
   const favs = favs_();
-  const size = 20;
+  const size = FAV_PAGE;
   const from = Math.max(0, Math.min(page || 0, Math.ceil(favs.length / size) - 1)) * size;
   const btn = function (x, data, icon) {
     return [{ text: (icon || '') + cut_(x.name, 38) + ' · ' + x.grams + ' г', callback_data: data }];
@@ -928,6 +933,22 @@ function showFavs_(chatId, page) {
   if (nav.length) keys.push(nav);
   say_(chatId, b_('Избранное') + '\nНажмите на продукт, чтобы увидеть КБЖУ, записать или изменить.' +
     (favs.length ? '\nБыстрее текстом: «' + favSample_(favs[0].name) + ' 250»' : '') + (often.length ? '\n🔁 - вы часто это едите, но в избранном этого нет.' : ''), keys);
+}
+
+const FAV_PAGE = 20;
+
+/** Страница, на которой стоит продукт: возвращаемся туда, откуда его открыли. */
+function favPage_(id) {
+  return Math.max(0, Math.floor(favs_().map(function (x) { return x.id; }).indexOf(id) / FAV_PAGE));
+}
+
+/** Продукт только посмотрели: черновик убираем, а выбранный для еды день помним. */
+function closeDraft_(chatId, d, messageId) {
+  const cache = CacheService.getScriptCache();
+  delProp_('D_' + d.id);
+  dropCards_(chatId, d.id, messageId);
+  if (cache.get('when') === d.id) cache.remove('when');
+  if (d.day) cache.put('addDay', d.day, 900);
 }
 
 /** Название для примера: кавычки бот всё равно не учитывает. */
@@ -1044,7 +1065,7 @@ function draftTime_(d) {
 }
 
 function showDrafts_(chatId) {
-  const list = drafts_().filter(function (d) { return d.source !== 'избранное'; }).reverse(); // открыли продукт из избранного - это ещё не забытая еда
+  const list = drafts_().filter(function (d) { return d.source !== 'избранное' && !d.list; }).reverse(); // открыли продукт из избранного - это ещё не забытая еда
   if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.');
   const top = list.slice(0, 30);
   say_(chatId, b_('Ещё не записано: ' + list.length) + (list.length > top.length ? '\nПоказываю последние ' + top.length + '.' : '') +
@@ -1064,10 +1085,10 @@ function takeDay_() {
 }
 
 function newDraft_(chatId, x, source, messageId) {
-  const d = { day: takeDay_(), favId: source === 'избранное' ? x.id : '', id: 'b' + randomCode_().slice(0, 10), draft: true, at: Date.now(), source: source,
+  const d = { list: !!messageId, day: takeDay_(), favId: source === 'избранное' ? x.id : '', id: 'b' + randomCode_().slice(0, 10), draft: true, at: Date.now(), source: source,
     items: [{ name: cleanName_(x.name) || x.name, grams: x.grams, kcal: x.kcal, p: x.p, f: x.f, c: x.c, per: per100_(x) }] };
   saveDraft_(d);
-  if (messageId) { // сообщение было карточкой продукта, теперь это карточка записи
+  if (messageId) { // открыли кнопкой: карточка встаёт на место списка или продукта
     dropCards_(chatId, 'F' + x.id, messageId);
     dropCards_(chatId, 'R' + x.id, messageId);
   }
@@ -1118,7 +1139,7 @@ function draftCard_(chatId, d, title, comment, question, messageId, hint) {
   }
   const one = d.items.length === 1;
   const day = { text: '📅 Другой день', callback_data: 'dd:' + d.id };
-  const skip = { text: '✖️ Не записывать', callback_data: 'dx:' + d.id };
+  const skip = d.list ? { text: '← К избранному', callback_data: 'bk:' + d.id } : { text: '✖️ Не записывать', callback_data: 'dx:' + d.id };
   if (one) rows.push([{ text: '⚖️ Другой вес', callback_data: 'ew:' + d.id + ':0:' + mark_(d.items[0].name) }, day]);
   else rows.push(portionKeys_(d.id), [day]);
   if (d.favId) {
@@ -1325,7 +1346,7 @@ function remind_() {
     const from = shiftDate_(day, -2);
     const drafts = drafts_().filter(function (d) {
       const date = day_(new Date(d.at), 0);
-      return !d.faved && d.source !== 'избранное' && date >= from && date <= day;
+      return !d.faved && d.source !== 'избранное' && !d.list && date >= from && date <= day;
     });
     let waiting = drafts.filter(function (d) { return day_(new Date(d.at), 0) === day; });
     let low = lowText_(day);
