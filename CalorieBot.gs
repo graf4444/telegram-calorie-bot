@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '29-12-E'; // setup сверяет её с опубликованной
+const VERSION = '29-12-F'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -415,7 +415,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
       CacheService.getScriptCache().put('askWeight', 'waist', 900);
       CacheService.getScriptCache().remove('edit');
       const v = dayValues_(WEIGHT_SHEET, 3);
-      return say_(chatId, (Object.keys(v).length ? changeText_('Последняя талия', v, 'см') + '\n\n' : '') + 'Напишите талию в см, например: 85. Меряйте утром, на уровне пупка, не втягивая живот.');
+      return say_(chatId, (Object.keys(v).length ? changeText_('Последняя талия', v, 'см') + '\n\n' : '') + 'Напишите талию в см, например: 85. Меряйте утром, на уровне пупка, не втягивая живот.', [[open_('⚖️ Записать вес', 'weight')]]);
     }
     const cm = num_(arg);
     if (!(cm >= 40 && cm <= 200)) return say_(chatId, 'Напишите талию в сантиметрах, например: /waist 85. Меряйте утром, на уровне пупка, не втягивая живот.');
@@ -425,7 +425,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
   if (cmd === 'tips') return showTips_(chatId);
   if (cmd === 'about') { // единственное место, где владелец видит ссылку на код
     return say_(chatId, b_('Учёт калорий') + ' · версия ' + VERSION + '\nЛичный бот на Google Таблице, Apps Script и Gemini. Код открыт.' +
-      (REPO_URL ? '\n\nКод и инструкция: ' + REPO_URL + '\nМожно поделиться ссылкой или поставить проекту ⭐' : ''));
+      (REPO_URL ? '\n\nКод и инструкция: ' + REPO_URL + '\nМожно поделиться ссылкой или поставить проекту ⭐' : ''), [[open_('← Помощь', 'help')]]);
   }
   if (cmd === 'goal') {
     const p = getJson_('PROFILE') || {};
@@ -433,7 +433,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     if (!p.activity) return say_(chatId, 'Сначала пройдите анкету: /profile');
     return say_(chatId, 'Какая цель?', STEPS.goal.buttons.map(function (b) {
       return [{ text: (b[1] === p.goal ? '✓ ' : '') + b[0], callback_data: 'g:' + b[1] }];
-    }));
+    }).concat(NORM_BACK));
   }
   if (cmd === 'repeat') return showRepeat_(chatId);
   if (cmd === 'ask') {
@@ -442,7 +442,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
   }
   if (cmd === 'review') return onReview_(chatId);
   if (cmd === 'check') return onCheck_(chatId);
-  if (cmd === 'limits') return say_(chatId, limitsText_());
+  if (cmd === 'limits') return say_(chatId, limitsText_(), [[open_('← Помощь', 'help')]]);
   if (cmd === 'idea') return onIdea_(chatId, text.charAt(0) === '/' ? text.replace(/^\S+\s*/, '') : '');
   if (cmd === 'remind') return onRemind_(chatId, arg);
   if (cmd === 'recipe') {
@@ -471,7 +471,7 @@ function onCommand_(chatId, cmd, arg, msg, text) {
     if (!last) return say_(chatId, 'Записей пока нет.');
     deleteMeal_(last.id);
     dropCards_(chatId, last.id);
-    return say_(chatId, 'Удалил: ' + names_(last) + '\n' + dayLine_(last.date));
+    return say_(chatId, 'Удалил: ' + names_(last) + '\n' + dayLine_(last.date), [[undoKey_(last)]]);
   }
   if (cmd === 'norm') return onNorm_(chatId, arg);
   if (cmd === 'weight') {
@@ -508,6 +508,8 @@ function normSource_(p) {
 
 /** Кнопка, которая открывает команду. */
 function open_(text, cmd) { return { text: text, callback_data: 'c:' + cmd }; }
+
+const NORM_BACK = [[{ text: '← Норма', callback_data: 'c:norm' }]];
 
 function onNorm_(chatId, arg) {
   const p = getJson_('PROFILE') || {};
@@ -551,16 +553,15 @@ const STEPS = {
 };
 
 function startProfile_(chatId) {
-  if (getJson_('PROFILE')) say_(chatId, 'Чтобы выйти и оставить всё как есть, напишите «отмена».');
   setJson_('STATE', { step: 'sex', data: {} });
   ask_(chatId, 'sex');
 }
 
 function ask_(chatId, step) {
   const s = STEPS[step];
-  say_(chatId, s.q, s.buttons && s.buttons.map(function (b) {
-    return [{ text: b[0], callback_data: 'p:' + step + ':' + b[1] }];
-  }));
+  const rows = (s.buttons || []).map(function (b) { return [{ text: b[0], callback_data: 'p:' + step + ':' + b[1] }]; });
+  if (getJson_('PROFILE')) rows.push([{ text: '✖️ Отмена, оставить как есть', callback_data: 'px' }]);
+  say_(chatId, s.q, rows.length ? rows : null);
 }
 
 function onAnswer_(chatId, state, text) {
@@ -704,8 +705,8 @@ function onButton_(chatId, cb) {
   tg_('answerCallbackQuery', { callback_query_id: cb.id });
   const a = String(cb.data || '').split(':');
   // Ответ на эти кнопки встаёт на место сообщения с кнопкой: say_ сам поправит его.
-  if (['g', 'n', 'del', 'fa', 'fo', 'fx', 'fl', 'fb', 'bk', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
-    /^c:(goal|check|waist|fav|recipe)$/.test(cb.data)) RUN.status = cb.message.message_id;
+  if (['g', 'n', 'del', 'fa', 'fo', 'fx', 'fl', 'fb', 'bk', 'ad', 'ax', 'px', 's', 'q', 'd', 'dd', 'dp', 'dl', 'dv', 'mv', 'sp'].indexOf(a[0]) >= 0 ||
+    /^c:/.test(cb.data)) RUN.status = cb.message.message_id;
   if (['s', 'q', 'dv', 'mv'].indexOf(a[0]) >= 0) pinDay_(a[1], cardDay_(cb));
   if (a[0] === 'p') {
     const state = getJson_('STATE');
@@ -718,6 +719,19 @@ function onButton_(chatId, cb) {
     if (picked) tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, text: STEPS[a[1]].q + '\n✓ ' + picked[0] });
     return advance_(chatId, state, a[2]);
   }
+  if (a[0] === 'px') {
+    if (!getJson_('PROFILE')) return;
+    const open = getJson_('STATE');
+    delProp_('STATE');
+    return say_(chatId, open ? 'Отменил, анкета и норма прежние.' : 'Анкета уже закрыта.', NORM_BACK);
+  }
+  if (a[0] === 'xe') { // передумали вводить: вопрос убираем
+    const cache = CacheService.getScriptCache();
+    const e = JSON.parse(cache.get('edit') || 'null');
+    if (e && e.ask === cb.message.message_id) cache.remove('edit');
+    return drop_(chatId, cb.message.message_id);
+  }
+  if (a[0] === 'un') return restoreMeal_(chatId, cb);
   if (a[0] === 's') { // порция: половина, полторы, две
     const k = Number(a[2]);
     if ([0.5, 1.5, 2].indexOf(k) < 0) return;
@@ -753,8 +767,7 @@ function onButton_(chatId, cb) {
       keys[keys.length - 1].push({ text: n === 0 ? 'Сегодня' : n === 1 ? 'Вчера' : weekday_(date) + ' ' + short_(date), callback_data: 'dp:' + date.replace(/-/g, '') + ':' + d.id });
     }
     keys.push([{ text: '← Назад', callback_data: 'dv:' + d.id }]);
-    return tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, reply_markup: { inline_keyboard: keys },
-      text: b_(names_(d)) + '\n\nНа какой день записать? Более ранний напишите сами: 15.12 13:00' });
+    return card_(chatId, d.id, b_(names_(d)) + '\n\nНа какой день записать? Более ранний напишите сами: 15.12 13:00', keys, cb.message.message_id, true);
   }
   if (a[0] === 'dp' || a[0] === 'dl') { // dp - день выбран, dl - день и время
     const date = a[1].slice(0, 4) + '-' + a[1].slice(4, 6) + '-' + a[1].slice(6);
@@ -770,7 +783,12 @@ function onButton_(chatId, cb) {
   }
   if (a[0] === 'ad') { // добавить еду на выбранный день
     CacheService.getScriptCache().put('addDay', a[1], 900);
-    return say_(chatId, 'Пришлите еду за ' + b_(weekday_(a[1]) + ' ' + short_(a[1])) + ': фото, голос, текст или выберите в /fav.');
+    return say_(chatId, 'Пришлите еду за ' + b_(weekday_(a[1]) + ' ' + short_(a[1])) + ': фото, голос или текст.',
+      [[open_('⭐ Из избранного', 'fav'), { text: '← Назад', callback_data: 'ax:' + a[1] }]]);
+  }
+  if (a[0] === 'ax') { // передумали: следующая еда снова запишется на сегодня
+    CacheService.getScriptCache().remove('addDay');
+    return showDay_(chatId, a[1], cb.message.message_id);
   }
   if (a[0] === 'sp') { // вернуть прошлый продукт, а новый вынести в свой черновик
     const cache = CacheService.getScriptCache();
@@ -795,16 +813,20 @@ function onButton_(chatId, cb) {
     const d = draft_(a[1]);
     delProp_('D_' + a[1]);
     dropCards_(chatId, a[1], cb.message.message_id);
-    return tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, text: d ? skipped_(d) : 'Хорошо, не записываю.' });
+    return tg_('editMessageText', { chat_id: chatId, message_id: cb.message.message_id, text: d ? skipped_(d) : 'Хорошо, не записываю.',
+      reply_markup: { inline_keyboard: d && d.back === 'drafts' ? draftsKey_() : [] } });
   }
   if (a[0] === 'dv' || a[0] === 'mv') { // назад к карточке
     const m = getMeal_(a[1]);
     return m ? showMeal_(chatId, m, 'Записано:', cb.message.message_id) : say_(chatId, 'Этой записи уже нет.');
   }
-  if (a[0] === 'do') { // из /drafts: карточка новым сообщением, чтобы список остался
-    if (!draft_(a[1])) return say_(chatId, 'Этого черновика уже нет: записан или удалён. Обновить список: /drafts');
-    pinDay_(a[1], day_(new Date(draft_(a[1]).at), 0));
-    return draftCard_(chatId, draft_(a[1]));
+  if (a[0] === 'do') { // из /drafts - на месте списка, из итогов дня - новым сообщением
+    const old = draft_(a[1]);
+    if (!old) return say_(chatId, 'Этого черновика уже нет: записан или удалён. Обновить список: /drafts');
+    pinDay_(a[1], day_(new Date(old.at), 0));
+    const d = Object.assign(draft_(a[1]), { back: a[2] ? 'drafts' : '' });
+    saveDraft_(d);
+    return draftCard_(chatId, d, '', '', null, a[2] ? cb.message.message_id : null);
   }
   if (a[0] === 'df') { // правим само избранное, а начатую запись убираем
     const d = draft_(a[1]);
@@ -816,7 +838,7 @@ function onButton_(chatId, cb) {
   if (/^r[vlacg]$/.test(a[0])) return onRecipe_(chatId, a[0].charAt(1), a[1], a[2], cb.message.message_id);
   if (a[0] === 'el') return editMeal_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'rp' && seen_(cb.data + cb.message.message_id, 10)) return; // двойное нажатие
-  if (a[0] === 'rp') return repeatDay_(chatId, 1, MEALS[Number(a[1])] || null);
+  if (a[0] === 'rp') return repeatDay_(chatId, 1, MEALS[Number(a[1])] || null, cb.message.message_id);
   if (a[0] === 'day') return showDay_(chatId, a[1], cb.message.message_id);
   if (a[0] === 'e') { // сколько дней назад или сама дата: она верна и на старом сообщении
     const ago = /-/.test(a[1]) ? dayNo_(day_(new Date(), 0)) - dayNo_(a[1]) : Number(a[1]) || 0;
@@ -824,7 +846,7 @@ function onButton_(chatId, cb) {
   }
   if (/^e[iwtkdn]$/.test(a[0])) return onEditItem_(chatId, a[0].charAt(1), a.slice(1).join(':'), cb.message.message_id);
   if (a[0] === 'h') return showTips_(chatId, a[1], cb.message.message_id);
-  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind', 'fav', 'recipe'].indexOf(a[1]) >= 0) {
+  if (a[0] === 'c' && ['goal', 'check', 'profile', 'tips', 'about', 'limits', 'waist', 'remind', 'fav', 'recipe', 'norm', 'help', 'weight', 'drafts'].indexOf(a[1]) >= 0) {
     return onCommand_(chatId, a[1], '', cb.message, '/' + a[1]);
   }
   if (a[0] === 'rm') return onRemind_(chatId, a[1], cb.message.message_id);
@@ -857,7 +879,7 @@ function onButton_(chatId, cb) {
     if (!meal) return say_(chatId, 'Эта запись уже удалена.');
     deleteMeal_(meal.id);
     dropCards_(chatId, meal.id, cb.message.message_id);
-    return say_(chatId, 'Удалил: ' + names_(meal) + '\n' + dayLine_(meal.date));
+    return say_(chatId, 'Удалил: ' + names_(meal) + '\n' + dayLine_(meal.date), [[undoKey_(meal)]]);
   }
   say_(chatId, 'Эта кнопка из старой версии бота. Откройте нужное заново: /help');
 }
@@ -1064,16 +1086,26 @@ function draftTime_(d) {
   return (date === day_(new Date(), 0) ? '' : weekday_(date) + ' ' + short_(date) + ' ') + Utilities.formatDate(at, TIME_ZONE, 'HH:mm');
 }
 
+function waiting_() { return drafts_().filter(function (d) { return d.source !== 'избранное' && !d.list; }); }
+
+/** Кнопка назад к /drafts, если там ещё что-то осталось. */
+function draftsKey_() {
+  const n = waiting_().length;
+  return n ? [[open_('← Ещё не записано: ' + n, 'drafts')]] : [];
+}
+
 function showDrafts_(chatId) {
-  const list = drafts_().filter(function (d) { return d.source !== 'избранное' && !d.list; }).reverse(); // открыли продукт из избранного - это ещё не забытая еда
+  const list = waiting_().reverse(); // открыли продукт из избранного - это ещё не забытая еда
   if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.');
   const top = list.slice(0, 30);
   say_(chatId, b_('Ещё не записано: ' + list.length) + (list.length > top.length ? '\nПоказываю последние ' + top.length + '.' : '') +
-    '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.', top.map(draftKey_));
+    '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.',
+    top.map(function (d) { return draftKey_(d, true); }));
 }
 
-function draftKey_(d) {
-  return [{ text: draftTime_(d) + ' · ' + cut_(names_(d), 28) + ' · ' + fmt_(total_(d.items).kcal) + ' ккал', callback_data: 'do:' + d.id }];
+/** inList - из /drafts карточка открывается на месте списка, а из итогов дня - отдельно: итоги ещё нужны. */
+function draftKey_(d, inList) {
+  return [{ text: draftTime_(d) + ' · ' + cut_(names_(d), 28) + ' · ' + fmt_(total_(d.items).kcal) + ' ккал', callback_data: 'do:' + d.id + (inList ? ':1' : '') }];
 }
 
 /** День, выбранный кнопкой «Добавить на этот день». Действует на одно следующее сообщение. */
@@ -1150,6 +1182,7 @@ function draftCard_(chatId, d, title, comment, question, messageId, hint) {
     if (star) rows.push([edit, star], [skip]);
     else rows.push([edit, skip]);
   }
+  if (d.back === 'drafts') rows.push([open_('← К списку', 'drafts')]);
   splitKey_(d.id, title, rows);
   askMore_(d.id, question, lines, rows);
   if (hint) lines.push('', hint);
@@ -1166,7 +1199,7 @@ function logDraft_(chatId, id, when, messageId, type) {
   const entry = locked_(function () {
     const d = draft_(id);
     if (!d) return null;
-    const e = { id: d.id, source: d.source, items: d.items, type: type || '',
+    const e = { id: d.id, source: d.source, items: d.items, type: type || '', back: d.back,
       date: when && (when.day || !d.day) ? when.date : d.day || day_(now, 0), time: when ? when.time : Utilities.formatDate(now, TIME_ZONE, 'HH:mm') };
     addRows_(e);
     delProp_('D_' + id);
@@ -1199,7 +1232,7 @@ function addFavs_(chatId, id, mode, message) {
   if (!m) return say_(chatId, 'Этой записи уже нет.');
   if (mode === 'fav' && m.items.length > 1) {
     return say_(chatId, 'Как добавить в избранное?', [
-      [{ text: 'Каждый продукт отдельно', callback_data: 'fa:' + id }], [{ text: 'Одним набором', callback_data: 'fo:' + id }]]);
+      [{ text: 'Каждый продукт отдельно', callback_data: 'fa:' + id }], [{ text: 'Одним набором', callback_data: 'fo:' + id }], CANCEL[0]]);
   }
   let list = m.items;
   if (mode === 'fo') {
@@ -1287,6 +1320,7 @@ function onRemind_(chatId, arg, messageId) {
   lines.push('', cur ? 'Другой час: напишите, например, /remind 19' : 'Выберите время или напишите, например, /remind 19');
   const keys = [['20', '21', '22', '23'].map(function (x) { return { text: x + ':00' + (x === cur ? ' ✓' : ''), callback_data: 'rm:' + x }; })];
   if (cur) keys.push([{ text: 'Выключить', callback_data: 'rm:off' }]);
+  keys.push([open_('← Помощь', 'help')]);
   if (!messageId) return say_(chatId, lines.join('\n'), keys);
   return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: lines.join('\n'), reply_markup: { inline_keyboard: keys } });
 }
@@ -1360,7 +1394,7 @@ function remind_() {
     if (!active && empty >= 3) return done(3);
     const text = [active || empty < 2 ? dayReport_(day, !!low) : b_('Третий день без записей') + '\nБольше не напоминаю, пока что-нибудь не запишете. Выключить совсем: /remind off',
       low, sunday ? weekLine_() : '', waiting.length ? 'Ещё не записано. Если съели, нажмите и выберите время:' : ''].filter(String).join('\n\n');
-    if (!say_(owner, text, waiting.length ? waiting.slice(-10).map(draftKey_) : null)) return;
+    if (!say_(owner, text, waiting.length ? waiting.slice(-10).map(function (d) { return draftKey_(d); }) : null)) return;
     if (low) setProp_('LOW_DAY', day);
     setProp_('EMPTY_DAYS', String(active ? 0 : empty + 1));
     done(1);
@@ -1557,7 +1591,7 @@ function onFood_(chatId, msg, text, album) {
   if (r.action === 'delete') {
     deleteMeal_(meal.id);
     dropCards_(chatId, meal.id);
-    return say_(chatId, 'Удалил: ' + names_(meal) + '\n' + dayLine_(meal.date));
+    return say_(chatId, 'Удалил: ' + names_(meal) + '\n' + dayLine_(meal.date), [[undoKey_(meal)]]);
   }
   if (r.action === 'chat') {
     return onChat_(chatId, words || String(r.comment || '').trim(), parts.filter(function (x) { return x.inlineData; }));
@@ -1701,6 +1735,7 @@ function sayMeal_(chatId, entry, title, comment, question, messageId, hint) {
   const rows = [keys, items.length > 1 ? portionKeys_(entry.id) : [{ text: '⚖️ Другой вес', callback_data: 'ew:' + entry.id + ':0:' + mark_(items[0].name) }]];
   const star = entry.source === 'избранное' ? null : favButton_(entry.id, items);
   if (star) rows.push([star]);
+  if (entry.back === 'drafts') draftsKey_().forEach(function (row) { rows.push(row); });
   splitKey_(entry.id, title, rows);
   askMore_(entry.id, question, lines, rows);
   if (hint) lines.push('', hint);
@@ -1855,6 +1890,7 @@ function showTips_(chatId, topic, messageId) {
     if (i % 2 === 0) rows.push([]);
     rows[rows.length - 1].push({ text: (k === topic ? '• ' : '') + TIPS[k][0], callback_data: 'h:' + k });
   });
+  rows.push([open_('← Помощь', 'help')]);
   const text = tip ? b_(tip[0]) + '\n\n' + tip[1].join('\n') : 'Как пользоваться ботом. Выберите тему:';
   if (!messageId) return say_(chatId, text, rows);
   tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: text, reply_markup: { inline_keyboard: rows } });
@@ -1996,6 +2032,7 @@ function onEditItem_(chatId, act, key, messageId) {
     });
     const rest = getMeal_(meal.id);
     const back = [];
+    if (meal.date && !meal.draft && !meal.fav) back.push(undoKey_(meal, [x]));
     if (rest) back.push({ text: '← К записи', callback_data: 'mv:' + meal.id });
     if (meal.date) back.push({ text: '← Весь день', callback_data: 'e:' + meal.date + ':1' });
     if (meal.fav) back.push({ text: '↩️ Вернуть', callback_data: 'fr:' + meal.id.slice(1) }, { text: '← К избранному', callback_data: 'fb:' + meal.id.slice(1) });
@@ -2004,14 +2041,16 @@ function onEditItem_(chatId, act, key, messageId) {
   }
   const asked = say_(chatId, act === 'n' ? 'Сейчас: ' + x.name + '. Напишите новое название или «отмена».' : act === 'w' ? x.name + ': сейчас ' + x.grams + ' г. Напишите ' + (meal.fav ? 'обычную порцию' : meal.recipe ? 'новый вес' : 'верный вес') + ' в граммах, КБЖУ пересчитаю сам.' + (meal.favId ? ' Избранное не изменится.' : '')
     : act === 't' ? x.name + ': сейчас ' + meal.time + '. Напишите верное время, например 8:30. День не изменится. Чтобы сменить и день: «вчера 20:15» или «25.12 13:00».'
-      : x.name + ', ' + x.grams + ' г. Напишите 4 числа за весь этот вес: ккал, белки, жиры, углеводы. Например: 212 32 9 3');
+      : x.name + ', ' + x.grams + ' г. Напишите 4 числа за весь этот вес: ккал, белки, жиры, углеводы. Например: 212 32 9 3', CANCEL);
   CacheService.getScriptCache().put('edit', JSON.stringify({ act: act, key: key, ask: (asked || {}).message_id }), 900);
   CacheService.getScriptCache().remove('askWeight'); // теперь число - это еда, а не вес тела
 }
 
 /** Ответ не подошёл: объясняет почему и продолжает ждать. */
+const CANCEL = [[{ text: '✖️ Отмена', callback_data: 'xe' }]];
+
 function askAgain_(chatId, e, text) {
-  const asked = say_(chatId, text);
+  const asked = say_(chatId, text, CANCEL);
   CacheService.getScriptCache().put('edit', JSON.stringify(Object.assign({}, e, { ask: (asked || {}).message_id })), 900);
   return true;
 }
@@ -2207,7 +2246,7 @@ function onRecipe_(chatId, act, id, value, messageId) {
   }
   const asked = say_(chatId, act === 'c'
     ? rec.name + ': сейчас готового ' + fmt_(rec.cooked) + ' г. Напишите, сколько вышло, например: 3500 г или 3,5 кг.'
-    : rec.name + ': напишите, что поменять, например: «добавь нут 200 г», «без масла», «мяса было 1 кг, а морковь 800 г». Или «отмена».');
+    : rec.name + ': напишите, что поменять, например: «добавь нут 200 г», «без масла», «мяса было 1 кг, а морковь 800 г». Или «отмена».', CANCEL);
   const cache = CacheService.getScriptCache();
   cache.put('edit', JSON.stringify({ act: act, key: rec.id, ask: (asked || {}).message_id }), 900);
   cache.remove('askWeight');
@@ -2298,7 +2337,7 @@ function showRepeat_(chatId) {
   say_(chatId, 'Что повторить со вчера?', keys);
 }
 
-function repeatDay_(chatId, ago, type) {
+function repeatDay_(chatId, ago, type, messageId) {
   const now = new Date();
   const from = day_(now, -ago);
   const list = rows_(book_()).filter(function (r) { return r.date === from && (!type || r.type === type); });
@@ -2312,7 +2351,8 @@ function repeatDay_(chatId, ago, type) {
       items: part.map(function (r) { return { name: r.name, grams: r.grams, kcal: r.kcal, p: r.p, f: r.f, c: r.c }; }),
     };
     addMeal_(entry);
-    sayMeal_(chatId, entry, 'Повторил:', '');
+    sayMeal_(chatId, entry, 'Повторил:', '', null, messageId);
+    messageId = null; // первый приём пищи встаёт на место списка, остальные ниже
   });
 }
 
@@ -2367,16 +2407,16 @@ function onCheck_(chatId) {
     return say_(chatId, 'Пока мало данных. Нужно за последние 6 недель:\n' +
       '• взвешиваний: ' + c.weighs + ' из 6 (/weight)\n' +
       '• дней между первым и последним: ' + c.span + ' из 21\n' +
-      '• записи еды хотя бы за 3 дня из 4 в этот период: есть ' + c.logged + ' дн. (почти пустые дни не считаю)\n\nВзвешивайтесь 2-3 раза в неделю утром, до еды.');
+      '• записи еды хотя бы за 3 дня из 4 в этот период: есть ' + c.logged + ' дн. (почти пустые дни не считаю)\n\nВзвешивайтесь 2-3 раза в неделю утром, до еды.', NORM_BACK);
   }
   const facts = 'В среднем вы ели ' + fmt_(c.avg) + ' ккал, вес менялся на ' + (c.week > 0 ? '+' : '') + kg_(Math.round(c.week * 100) / 100) + ' в неделю.';
   if (c.why === 'odd') {
-    return say_(chatId, facts + '\nЭто сильно расходится с формулой. Скорее всего, часть еды не записана или вес скачет из-за воды, поэтому норму менять не советую. Проверьте ещё раз через 2 недели.');
+    return say_(chatId, facts + '\nЭто сильно расходится с формулой. Скорее всего, часть еды не записана или вес скачет из-за воды, поэтому норму менять не советую. Проверьте ещё раз через 2 недели.', NORM_BACK);
   }
   say_(chatId, facts + '\nЗначит, вес держится примерно на ' + fmt_(c.keep) + ' ккал.\n' +
     'Сейчас норма ' + (p.target ? fmt_(p.target) : 'не задана') + ', по этим данным подошла бы ' + fmt_(c.norm.target) + '.' +
     (c.norm.note ? '\n' + c.norm.note : '') + '\nЭто оценка с погрешностью в пару сотен ккал.',
-    [[{ text: 'Поставить ' + fmt_(c.norm.target), callback_data: 'n' }]]);
+    [[{ text: 'Поставить ' + fmt_(c.norm.target), callback_data: 'n' }]].concat(NORM_BACK));
 }
 
 function applyCheck_(chatId) {
@@ -2906,6 +2946,26 @@ function addRows_(e) {
   RUN.dirty = true;
 }
 
+/** Кнопка «Вернуть» под сообщением об удалении. Помним 6 часов. */
+function undoKey_(meal, items) {
+  const code = randomCode_().slice(0, 10);
+  CacheService.getScriptCache().put('gone' + code, JSON.stringify({ id: meal.id, date: meal.date, time: meal.time, source: meal.source, type: meal.type, items: items || meal.items }), 21600);
+  return { text: '↩️ Вернуть', callback_data: 'un:' + code };
+}
+
+function restoreMeal_(chatId, cb) {
+  if (seen_(cb.data, 10)) return; // двойное нажатие
+  const cache = CacheService.getScriptCache();
+  const key = 'gone' + cb.data.split(':')[1];
+  const e = JSON.parse(cache.get(key) || 'null');
+  if (!e) return say_(chatId, 'Вернуть уже нельзя: прошло слишком много времени. Запишите еду заново.');
+  const rest = findMeal_(e.id);
+  if (rest && (rest.date !== e.date || rest.time !== e.time)) e.id = 'b' + randomCode_().slice(0, 10); // остальное успели перенести
+  addMeal_(e);
+  cache.remove(key);
+  return sayMeal_(chatId, findMeal_(e.id), 'Вернул:', '', null, cb.message.message_id);
+}
+
 function deleteMeal_(id) { locked_(function () { deleteRows_(id); }); }
 
 function deleteRows_(id) {
@@ -3241,7 +3301,7 @@ function showDay_(chatId, date, messageId) {
   if (date < today) nav.push(go(today, 'Сегодня →'));
   const keys = nav.length ? [nav] : [];
   if (all.some(function (r) { return r.id && r.date === date; })) keys.push([{ text: '✏️ Изменить', callback_data: 'e:' + date + ':1' }]);
-  else if (date < today) keys.push([{ text: '➕ Добавить на этот день', callback_data: 'ad:' + date }]);
+  if (date < today) keys.push([{ text: '➕ Добавить на этот день', callback_data: 'ad:' + date }]);
   const text = dayText_(date);
   if (!messageId) return say_(chatId, text, keys);
   return tg_('editMessageText', { chat_id: chatId, message_id: messageId, text: text, reply_markup: { inline_keyboard: keys } });
@@ -3313,6 +3373,7 @@ function html_(t) {
 /* ===== Мелочи ===== */
 
 function tg_(method, body) {
+  if (method === 'editMessageText') CacheService.getScriptCache().put('own' + body.message_id, '-', 21600); // card_ потом впишет владельца
   if (body.text && plain_(body.text) !== body.text) {
     const nice = tg_(method, Object.assign({}, body, { text: html_(body.text), parse_mode: 'HTML' }));
     return nice || tg_(method, Object.assign({}, body, { text: plain_(body.text) })); // лучше без оформления, чем никак
@@ -3365,7 +3426,8 @@ function say_(chatId, text, keyboard, menu) {
  * Когда новое сообщение, а когда правка старого:
  * - вы написали или прислали фото - ответ новым сообщением внизу;
  * - вы нажали кнопку - меняется то же сообщение;
- * - новое после кнопки - только если бот ждёт текст или список ещё пригодится (/fav, /drafts, итоги дня);
+ * - из списка (/fav, /drafts, /recipe, /repeat, помощь, норма) открываем на его месте, назад - кнопкой «←»;
+ * - новое после кнопки - только если бот ждёт текст (тогда с кнопкой «Отмена») или это вечерние итоги;
  * - у каждой записи одна живая карточка: появилась новая - прежняя убирается.
  */
 
@@ -3379,15 +3441,17 @@ function card_(chatId, id, text, rows, messageId, keep) {
   const cache = CacheService.getScriptCache();
   const list = JSON.parse(cache.get('card' + id) || '[]').filter(function (n) { return n !== mine; }).concat([mine]);
   cache.put('card' + id, JSON.stringify(list.slice(-10)), 21600);
+  cache.put('own' + mine, id, 21600);
   return res;
 }
 
 /** Убирает карточки записи, кроме except. Помним их 6 часов. */
 function dropCards_(chatId, id, except) {
   const cache = CacheService.getScriptCache();
+  const own = function (n) { const o = cache.get('own' + n); return !o || o === id; }; // сообщение могло стать списком или чужой карточкой
   const list = JSON.parse(cache.get('card' + id) || '[]');
   if (!list.length) return;
-  list.forEach(function (n) { if (n !== except) drop_(chatId, n); });
+  list.forEach(function (n) { if (n !== except && own(n)) drop_(chatId, n); });
   cache.remove('card' + id);
 }
 
