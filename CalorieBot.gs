@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '29-12-H'; // setup сверяет её с опубликованной
+const VERSION = '29-12-I'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -357,11 +357,15 @@ function onMessage_(chatId, msg, text) {
   if (!isPhoto_(msg)) return onFood_(chatId, msg, text);
 
   // Предыдущее фото ещё разбирается: ждём его, чтобы этикетка попала к тому же продукту.
-  const busy = cache.get('photo');
+  const busy = locked_(function () { // под блокировкой: два фото, пришедшие разом, не должны оба счесть себя первыми
+    const b = cache.get('photo');
+    if (!b) cache.put('photo', String(msg.message_id), 180);
+    return b;
+  });
   if (!busy) return onPhoto_(chatId, msg, text);
   tg_('sendChatAction', { chat_id: chatId, action: 'typing' });
   const more = collectAlbum_(msg, 'after' + busy, function () {
-    for (let i = 0; i < 30 && cache.get('photo') === busy; i++) Utilities.sleep(1500);
+    for (let i = 0; i < 80 && cache.get('photo') === busy; i++) Utilities.sleep(1500);
   });
   if (more) onPhoto_(chatId, msg, text, more.length > 1 ? more : null);
 }
@@ -394,7 +398,7 @@ function isPhoto_(msg) {
 function onPhoto_(chatId, msg, text, album) {
   const cache = CacheService.getScriptCache();
   const me = String(msg.message_id);
-  cache.put('photo', me, 90);
+  cache.put('photo', me, 180);
   try {
     onFood_(chatId, msg, text, album);
   } finally {
@@ -1207,7 +1211,10 @@ function logDraft_(chatId, id, when, messageId, type) {
     if (!d) return null;
     const e = { id: d.id, source: d.source, items: d.items, type: type || '', back: d.back,
       date: when && (when.day || !d.day) ? when.date : d.day || day_(now, 0), time: when ? when.time : Utilities.formatDate(now, TIME_ZONE, 'HH:mm') };
+    const old = rows_(book_()).filter(function (x) { return x.id === id; }); // уже записан - заменяем, а не добавляем второй раз
     addRows_(e);
+    const sh = book_().getSheetByName(LOG_SHEET);
+    old.reverse().forEach(function (x) { deleteRow_(sh, x.row); });
     delProp_('D_' + id);
     return e;
   });
@@ -1580,13 +1587,18 @@ function onFood_(chatId, msg, text, album) {
   const isNew = !replied && !words && files.length && !/голос|аудио/.test(source);
   // Фото вскоре после другого фото: возможно, это этикетка того же продукта.
   const prevId = !replied && isPhoto_(msg) ? cache.get('lastPhoto') : '';
-  const prev = prevId ? getMeal_(prevId) : null;
+  const again = album && msg.media_group_id ? 'a' + msg.media_group_id : ''; // этот же альбом, если его фото опоздало
+  const prev = prevId && prevId !== again ? getMeal_(prevId) : null;
   const known = prev ? [prev] : isNew ? [] : replied ? [getMeal_(replied)].filter(Boolean) : recentMeals_();
   const r = askGemini_(parts, known, !!replied, !!prev);
   if (!r) return say_(chatId, failText_());
+  // К фото верим только словам человека: сам ИИ иногда решает, что это «обед» или «съел».
+  if (files.length && files.every(function (x) { return /^image/.test(x.mime); }) && !saysEaten_(words)) {
+    Object.assign(r, { ate: false, time: '', meal: 'auto', days_ago: 0, move_date: '' });
+  }
   const pointed = known[Math.round(num_(r.target)) - 1];
   // Не понял, какую правят, - значит последнюю. Но удалять наугад нельзя.
-  const meal = pointed || (r.action === 'delete' && known.length > 1 ? null : known[known.length - 1]) || null;
+  let meal = pointed || (r.action === 'delete' && known.length > 1 ? null : known[known.length - 1]) || null;
 
   if (r.action === 'delete' && !meal) return say_(chatId, 'Не понял, какую запись удалить. Назовите её вместе со временем, например: «удали йогурт в 21:56».');
   if (r.action === 'delete' && meal.draft) {
@@ -1604,6 +1616,13 @@ function onFood_(chatId, msg, text, album) {
   }
   // ИИ решил, что это тот же продукт, но в названиях нет ничего общего: не затираем прошлый.
   if (prev && r.action === 'edit' && !sameFood_(prev.items, cleanItems_(r.items))) r.action = 'add';
+  // ИИ назвал новым то, что уже лежит рядом: второе фото того же блюда или «съел плов» сразу после фото плова.
+  const twin = r.action !== 'add' ? null : prev && !words ? (coversAll_(prev.items, r.items) ? prev : null)
+    : !isPhoto_(msg) ? known.filter(function (m) { return m.draft && m.source !== 'избранное' && coversAll_(m.items, r.items); }).pop() : null;
+  if (twin) {
+    r.action = 'edit';
+    meal = twin;
+  }
   const joined = !!prev && r.action === 'edit';
   if (r.action === 'recipe') {
     const list = cleanItems_(r.items, 20).filter(function (x) { return x.grams || x.kcal; });
@@ -1613,7 +1632,10 @@ function onFood_(chatId, msg, text, album) {
       '\nВ дневник пока не записал. Когда поедите, пришлите: «' + rec.name + ' 350».');
   }
   const labels = (Array.isArray(r.items) ? r.items : []).some(function (x) { return x.per100 && num_(x.per100.kcal) > 0; });
-  const items = r.action === 'edit' && meal && !labels ? keepExact_(cleanItems_(r.items), meal.items) : cleanItems_(r.items);
+  const seen = r.action === 'edit' && meal && !labels ? keepExact_(cleanItems_(r.items), meal.items) : cleanItems_(r.items);
+  const items = !twin ? seen : twin.items.map(function (x) { // чего на втором фото нет, то остаётся
+    return seen.filter(function (y) { return favKey_(y.name) === favKey_(x.name); })[0] || x;
+  });
   if (r.action === 'none' || !items.length) {
     return say_(chatId, String(r.comment || 'Не нашёл здесь еды. Напишите словами, что съели.').slice(0, 1000));
   }
@@ -1649,12 +1671,14 @@ function onFood_(chatId, msg, text, album) {
   }
   // Опоздавшее фото альбома: альбом разобран заново целиком, старая версия заменяется.
   const save = [entry];
+  const before = !edit && album ? findMeal_(entry.id) : null; // первую версию уже записали: время и день выбраны
+  if (before) Object.assign(entry, { date: before.date, time: before.time, type: before.type });
   if (joined) cache.put('split' + meal.id, JSON.stringify(prev.items), 21600); // чтобы можно было разделить обратно
   const notes = warnings_(items, [basisText_(files, r.basis), r.comment].filter(Boolean).join('\n'));
   // Время не названо и не сказано, что съедено: показываем черновик, а решает человек.
   if (isPhoto_(msg)) cache.put('lastPhoto', entry.id, 180);
   const sure = r.ate === true || said || mealName_(r.meal) || daysAgo > 0 || moveDate_(r.move_date);
-  if (edit ? meal.draft : !sure) {
+  if (edit ? meal.draft : !sure && !before) {
     const d = { id: entry.id, draft: true, at: Date.now(), source: entry.source, items: items, day: edit ? meal.day || '' : pickedDay };
     saveDraft_(d);
     if (!(edit && sure)) {
@@ -1679,11 +1703,28 @@ function onFood_(chatId, msg, text, album) {
     save.reverse().forEach(addRows_);
     const sh = book_().getSheetByName(LOG_SHEET);
     old.reverse().forEach(function (x) { deleteRow_(sh, x.row); });
+    if (draft_(entry.id)) delProp_('D_' + entry.id); // записано - черновик больше не нужен
     RUN.rows = null;
   });
 
   if (edit && entry.id !== meal.id) dropCards_(chatId, meal.id); // перенесли часть блюд: прежняя карточка устарела
-  sayMeal_(chatId, entry, joined ? 'Уточнил прошлый продукт' : edit ? 'Исправил:' : 'Записал:', notes, entry.items === items ? cleanQuestion_(r, items) : null, null, edit ? '' : hint_(entry, !words));
+  sayMeal_(chatId, entry, joined ? 'Уточнил прошлый продукт' : edit ? 'Исправил:' : before ? 'Дополнил:' : 'Записал:', notes, entry.items === items ? cleanQuestion_(r, items) : null, null, edit ? '' : hint_(entry, !words));
+}
+
+/** Человек сам сказал, что съел, попросил записать или назвал время. «Лук не ел» не считается. */
+function saysEaten_(words) {
+  const t = ' ' + String(words || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9.:]+/g, ' ') + ' ';
+  const rest = t.replace(/ не (?:до|съ|по)?(?:ел|ела|ели|ем)[ .:]/g, ' ').replace(/ не (?:до|вы|по)?пил[аи]?[ .:]/g, ' ');
+  return / (?:(?:съ|по|до)?(?:ел|ела|ели)|ем|(?:вы|по|до)?пил[аи]?|пью|(?:по)?(?:завтракал|обедал|ужинал)[аи]?|перекусил[аи]?|запиши|записать|запишите|добавь|внеси)[ .:]/.test(rest) ||
+    / (?:завтрак|обед|ужин|перекус|утром|днем|вечером|ночью|сегодня|вчера|позавчера|сейчас|понедельник|вторник|сред[ау]|четверг|пятниц[ау]|суббот[ау]|воскресенье)[а-я]?[ .:]/.test(rest) ||
+    / \d{1,2}:\d{2}[ .]/.test(rest) || / \d{1,2}\.(?:0[1-9]|1[0-2])[ .]/.test(rest);
+}
+
+/** Все названия из ответа ИИ уже есть среди этих блюд. */
+function coversAll_(items, fresh) {
+  const names = items.map(function (x) { return favKey_(x.name); });
+  const list = cleanItems_(fresh);
+  return list.length > 0 && list.every(function (x) { return names.indexOf(favKey_(x.name)) >= 0; });
 }
 
 /** «3 фото», «2 фото и 1 видео», «голосовое». */
