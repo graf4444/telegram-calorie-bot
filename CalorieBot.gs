@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '29-12-J'; // setup сверяет её с опубликованной
+const VERSION = '01-01-A'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -113,7 +113,8 @@ const HEADS = {
 };
 
 // Кнопки под полем ввода.
-const MENU = { 'Сегодня': 'today', 'Избранное': 'fav', 'Что съесть': 'idea', 'Повторить': 'repeat', 'Вес': 'weight', 'Неделя': 'week' };
+const MENU = { 'Как вчера': 'repeat', 'Сегодня': 'today', 'Избранное': 'fav', 'Что съесть': 'idea', 'Неделя': 'week', 'Вес': 'weight' };
+const OLD_MENU = { 'Повторить': 'repeat' }; // прежние названия: старые кнопки висят в чате до /start
 
 const HELP = [
   b_('КАК ЗАПИСАТЬ ЕДУ'),
@@ -203,7 +204,7 @@ function setup() {
     { command: 'fav', description: '🍽 Избранное и частое' },
     { command: 'repeat', description: '🍽 Повторить вчерашнее' },
     { command: 'recipe', description: '🍽 Рецепты: состав и правка' },
-    { command: 'edit', description: '🍽 Изменить или удалить запись' },
+    { command: 'edit', description: '🍽 Продукты за день: КБЖУ, правка' },
     { command: 'drafts', description: '🍽 Ещё не записано' },
     { command: 'today', description: '📊 Сегодня и прошлые дни' },
     { command: 'week', description: '📊 Последние 7 дней' },
@@ -332,7 +333,7 @@ function guestText_() {
 }
 
 function onMessage_(chatId, msg, text) {
-  const cmd = MENU[text] || (text.match(/^\/([a-z]+)/i) || [])[1];
+  const cmd = MENU[text] || OLD_MENU[text] || (text.match(/^\/([a-z]+)/i) || [])[1];
   const cache = CacheService.getScriptCache();
   const editing = JSON.parse(cache.get('edit') || 'null');
   if (editing) {
@@ -1110,11 +1111,12 @@ function draftsKey_() {
 
 function showDrafts_(chatId) {
   const list = waiting_().reverse(); // открыли продукт из избранного - это ещё не забытая еда
-  if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.');
+  const back = [{ text: '← К итогам дня', callback_data: 'day:' + day_(new Date(), 0) }];
+  if (!list.length) return say_(chatId, 'Черновиков нет: всё записано или удалено.', [back]);
   const top = list.slice(0, 30);
   say_(chatId, b_('Ещё не записано: ' + list.length) + (list.length > top.length ? '\nПоказываю последние ' + top.length + '.' : '') +
     '\nВ калории за день это не входит. Нажмите, чтобы выбрать время или не записывать.',
-    top.map(function (d) { return draftKey_(d, true); }));
+    top.map(function (d) { return draftKey_(d, true); }).concat([back]));
 }
 
 /** inList - из /drafts карточка открывается на месте списка, а из итогов дня - отдельно: итоги ещё нужны. */
@@ -2042,7 +2044,7 @@ const TIPS = {
   fast: ['Быстрее', [
     'Всё, что едите часто, добавьте в избранное кнопкой под записью. Потом хватит «творог 150» или /fav.',
     '',
-    'Едите то же, что вчера? Кнопка «Повторить».',
+    'Едите то же, что вчера? Кнопка «Как вчера».',
     '',
     'Готовите сразу много? Один раз посчитайте через /recipe, потом пишите только вес порции. Состав можно посмотреть и поменять там же.',
     '',
@@ -3518,6 +3520,8 @@ function showDay_(chatId, date, messageId) {
   if (next < today) nav.push(go(next, weekday_(next) + ' ' + short_(next) + ' →'));
   if (date < today) nav.push(go(today, 'Сегодня →'));
   const keys = nav.length ? [nav] : [];
+  const waiting = date === today ? waiting_().length : 0; // без них калории за день занижены
+  if (waiting) keys.unshift([open_('⏳ Ещё не записано: ' + waiting, 'drafts')]);
   if (all.some(function (r) { return r.id && r.date === date; })) keys.push([{ text: '🔍 Продукты', callback_data: 'e:' + date + ':1' }]);
   if (date < today) keys.push([{ text: '➕ Добавить на этот день', callback_data: 'ad:' + date }]);
   const text = dayText_(date);
