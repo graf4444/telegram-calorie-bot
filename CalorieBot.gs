@@ -77,7 +77,7 @@ const COUNTRY = 'Узбекистан'; // чтобы ИИ лучше узнав
 
 const REPO_URL = 'https://github.com/graf4444/telegram-calorie-bot'; // ссылка для /about и для посторонних, например https://github.com/имя/telegram-calorie-bot
 
-const VERSION = '01-01-B'; // setup сверяет её с опубликованной
+const VERSION = '02-01-A'; // setup сверяет её с опубликованной
 
 // Модели пробуются по порядку: если у первой кончился лимит, берётся следующая.
 const MODELS = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
@@ -3166,8 +3166,8 @@ function mealName_(v) {
 
 function mealByTime_(time) {
   const h = parseInt(time, 10);
-  if (h >= 5 && h < 11) return 'Завтрак';
-  if (h >= 11 && h < 16) return 'Обед';
+  if (h >= 5 && h < 12) return 'Завтрак';
+  if (h >= 12 && h < 16) return 'Обед';
   if (h >= 18 && h < 23) return 'Ужин';
   return 'Перекус';
 }
